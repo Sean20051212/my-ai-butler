@@ -66,9 +66,10 @@ def _register_prompt_speaker() -> bool:
     """
     global _use_spk_cache
     try:
-        from cosyvoice.utils.file_utils import load_wav
-        prompt_speech_16k = load_wav(PROMPT_WAV, 16000)
-        ok = cosyvoice.add_zero_shot_spk(PROMPT_TEXT, prompt_speech_16k, SPK_ID)
+        # 這個 CosyVoice fork 的 prompt_wav 吃「路徑」（frontend_zero_shot 直接把它
+        # 丟給特徵抽取），與 inference_zero_shot 一致。傳 load_wav 的 tensor 會算出
+        # 壞掉的說話人（合成變外星語），所以這裡要跟原本一樣傳 PROMPT_WAV 路徑。
+        ok = cosyvoice.add_zero_shot_spk(PROMPT_TEXT, PROMPT_WAV, SPK_ID)
         _use_spk_cache = bool(ok)
         if _use_spk_cache:
             logging.info("Prompt speaker pre-cached as '%s' (add_zero_shot_spk).", SPK_ID)

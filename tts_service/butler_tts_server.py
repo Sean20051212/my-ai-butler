@@ -53,17 +53,64 @@ PROMPT_WAV = "./asset/fukalos_prompt.wav"
 _infer_lock = threading.Lock()
 cosyvoice = None  # 於 main() 啟動時載入一次
 
+# 預快取的說話人 id：啟動時把 prompt 音檔的特徵算好存進 frontend，之後每次
+# 合成用 zero_shot_spk_id 取用，省掉重複處理 prompt 的開銷，單句延遲大幅下降。
+SPK_ID = "fukalos"
+_use_spk_cache = False
+
+
+def _register_prompt_speaker() -> bool:
+    """啟動時把 prompt 音檔預處理成快取的說話人特徵。成功回傳 True。
+
+    任何一步失敗都不致命——會退回「每次合成重新帶 prompt」的原始做法。
+    """
+    global _use_spk_cache
+    try:
+        from cosyvoice.utils.file_utils import load_wav
+        prompt_speech_16k = load_wav(PROMPT_WAV, 16000)
+        ok = cosyvoice.add_zero_shot_spk(PROMPT_TEXT, prompt_speech_16k, SPK_ID)
+        _use_spk_cache = bool(ok)
+        if _use_spk_cache:
+            logging.info("Prompt speaker pre-cached as '%s' (add_zero_shot_spk).", SPK_ID)
+        else:
+            logging.warning("add_zero_shot_spk 回傳 falsy，改用每次帶 prompt。")
+    except Exception as exc:
+        logging.warning("說話人預快取不可用（%s），改用每次帶 prompt。", exc)
+        _use_spk_cache = False
+    return _use_spk_cache
+
+
+def _infer_chunks(text: str) -> list:
+    """實際跑推論並回傳音訊 chunk 清單。優先用預快取的說話人。"""
+    global _use_spk_cache
+    if _use_spk_cache:
+        try:
+            return [
+                out["tts_speech"].squeeze(0).cpu().numpy()
+                for out in cosyvoice.inference_zero_shot(
+                    text, "", "", zero_shot_spk_id=SPK_ID, stream=False
+                )
+            ]
+        except Exception as exc:
+            # 執行時才發現這條路不通：關掉快取、退回原始做法，之後都走原始路。
+            logging.warning("spk-cache 推論失敗（%s），永久退回每次帶 prompt。", exc)
+            _use_spk_cache = False
+    return [
+        out["tts_speech"].squeeze(0).cpu().numpy()
+        for out in cosyvoice.inference_zero_shot(
+            text, PROMPT_TEXT, PROMPT_WAV, stream=False
+        )
+    ]
+
 
 def _synthesize(text: str) -> bytes | None:
     """把文字合成為 WAV bytes；無有效輸出時回傳 None。"""
     text = (text or "").strip()
     if not text:
         return None
-    chunks = []
     with _infer_lock:
         # frontend 內部已依標點把長文本切句，這裡把各段串接成一段完整語音
-        for out in cosyvoice.inference_zero_shot(text, PROMPT_TEXT, PROMPT_WAV, stream=False):
-            chunks.append(out["tts_speech"].squeeze(0).cpu().numpy())
+        chunks = _infer_chunks(text)
     if not chunks:
         return None
     audio = np.concatenate(chunks)
@@ -105,6 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "model_loaded": cosyvoice is not None,
                 "sample_rate": getattr(cosyvoice, "sample_rate", None),
+                "spk_cache": _use_spk_cache,
                 "vram": _vram_report(),
             })
         else:
@@ -148,6 +196,7 @@ def main():
     logging.info("Loading CosyVoice2 model from %s ...", MODEL_DIR)
     cosyvoice = CosyVoice2(MODEL_DIR, load_jit=False, load_trt=False, fp16=False)
     logging.info("Model loaded. sample_rate=%s. VRAM=%s", cosyvoice.sample_rate, _vram_report())
+    _register_prompt_speaker()  # 預快取說話人以縮短單句延遲（失敗自動退回）
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     logging.info("Butler TTS server listening on http://%s:%d", HOST, PORT)
     try:

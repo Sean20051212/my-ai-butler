@@ -416,11 +416,12 @@
         let vadEnabled = false;
         let vadStream = null, vadCtx = null, vadAnalyser = null, vadTimer = null;
         let vadRecorder = null, vadChunks = [];
-        let _vadState = 'idle', _vadHit = 0, _vadMiss = 0;
+        let _vadState = 'idle', _vadHit = 0, _vadMiss = 0, _aiSpokeUntil = 0;
         const _vadBuf = new Float32Array(1024);
 
-        // 可在 Console 即時調：vadTune({ threshold: 0.03, hits: 3, misses: 25, speakingMult: 1.8 })
-        const vadCfg = { threshold: 0.02, hits: 3, misses: 25, speakingMult: 1.8 };
+        // 可在 Console 即時調：vadTune({ threshold: 0.03, hits: 3, misses: 25, graceMs: 400 })
+        // graceMs：AI 說完後再暫停偵測多久（毫秒），吃掉殘響/回授尾巴。
+        const vadCfg = { threshold: 0.02, hits: 3, misses: 25, graceMs: 400 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }
@@ -434,11 +435,15 @@
 
         function _vadTick() {
             if (!vadEnabled || !vadAnalyser) return;
+            const now = performance.now();
+            if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
             const rms = _vadRms();
-            // AI 說話時要更大聲才算「使用者開口」，降低被自己聲音誤觸發的機率。
-            const startThresh = _aiSpeaking() ? vadCfg.threshold * vadCfg.speakingMult : vadCfg.threshold;
             if (_vadState === 'idle') {
-                if (rms >= startThresh) { if (++_vadHit >= vadCfg.hits) { _vadHit = 0; _onSpeechStart(); } }
+                // 半雙工：AI 說話期間（含結束後的緩衝）暫停「開始說話」偵測，避免她
+                // 被自己從喇叭回授的聲音誤判成使用者插話而自我打斷。能量 VAD + 不完美
+                // 的回音消除無法可靠區分人聲與 AI 聲，故先犧牲「講話中語音插話」。
+                if (now < _aiSpokeUntil) { _vadHit = 0; return; }
+                if (rms >= vadCfg.threshold) { if (++_vadHit >= vadCfg.hits) { _vadHit = 0; _onSpeechStart(); } }
                 else _vadHit = 0;
             } else { // speaking
                 if (rms >= vadCfg.threshold) _vadMiss = 0;

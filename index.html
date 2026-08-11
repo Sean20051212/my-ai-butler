@@ -310,11 +310,21 @@
         // 所以由送訊息／首次互動觸發。
         function resumeAudioContext() {
             try {
-                const s = window.PIXI && PIXI.sound;
-                const ctx = s && s.context && (s.context.audioContext || s.context._ctx);
-                if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+                const sc = window.PIXI && PIXI.sound && PIXI.sound.context;
+                const ctx = sc && (sc.audioContext || sc._ctx ||
+                                   (typeof sc.createBufferSource === 'function' ? sc : null));
+                if (!ctx) return;
+                if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
                     ctx.resume().catch(() => {});
                 }
+                // 關鍵：光 resume() 不足以解鎖。第一次回覆的語音是點擊後 2-3 秒才
+                // 非同步播放，已離開手勢的呼叫堆疊，會被自動播放政策擋成靜音（整段
+                // 第一次回覆沒聲音）。在「手勢當下」播一段 1-frame 無聲 buffer 走同一
+                // 個 WebAudio context，就能真正解鎖，之後的非同步播放才會有聲音。
+                const src = ctx.createBufferSource();
+                src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+                src.connect(ctx.destination);
+                src.start(0);
             } catch (e) {}
         }
 

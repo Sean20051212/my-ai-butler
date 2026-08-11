@@ -427,7 +427,7 @@
 
         // 可在 Console 即時調：vadTune({ threshold: 0.03, hits: 3, misses: 25, graceMs: 400 })
         // graceMs：AI 說完後再暫停偵測多久（毫秒），吃掉殘響/回授尾巴。
-        const vadCfg = { threshold: 0.02, hits: 3, misses: 25, graceMs: 400 };
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 30, graceMs: 400 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }

@@ -34,7 +34,7 @@
     
     <div id="chat-container">
         <div id="dialogue-box"></div>
-        <div id="controls-row">🔊<input type="range" id="vol-slider" min="0" max="1" step="0.05" value="0.7"></div>
+        <div id="controls-row">🔊<input type="range" id="vol-slider" min="0" max="1" step="0.05" value="0.3"></div>
         <div id="input-area">
             <button id="vad-btn" title="免持模式：開放麥克風，直接說話、自動打斷與送出">🎧</button>
             <button id="mic-btn" title="按一下開始錄音，再按一下結束並送出">🎤</button>
@@ -216,7 +216,7 @@
         let playing = false;
         let playGeneration = 0;   // 打斷時 +1，讓還在跑的計時器/回呼失效
         let awaitingFirstChunk = false;  // 新一輪的第一段 reply_chunk 要取代「思考中」
-        let playbackVolume = 0.7;        // 語音播放音量（0~1），由音量 bar 控制
+        let playbackVolume = 0.3;        // 語音播放音量（0~1），由音量 bar 控制
 
         // 專用來「解碼取時長」的 AudioContext（解碼不需要 running 狀態，suspended 也可）
         let decodeCtx = null;

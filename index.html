@@ -9,6 +9,8 @@
         #drag-zone { position: absolute; top: 0; left: 0; width: 100vw; height: calc(100vh - 100px); z-index: 5; cursor: move; }
         #chat-container { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; }
         #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 15px; border-radius: 10px; margin-bottom: 10px; width: 100%; text-align: center; font-size: 16px; display: none; text-shadow: 1px 1px 2px black; }
+        #controls-row { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 8px; color: #fff; font-size: 14px; text-shadow: 1px 1px 2px black; }
+        #vol-slider { flex-grow: 1; cursor: pointer; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
         #user-input { flex-grow: 1; padding: 10px; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
         #send-btn { padding: 10px 20px; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 5px 5px 0; cursor: pointer; transition: background 0.2s; }
@@ -32,6 +34,7 @@
     
     <div id="chat-container">
         <div id="dialogue-box"></div>
+        <div id="controls-row">🔊<input type="range" id="vol-slider" min="0" max="1" step="0.05" value="0.7"></div>
         <div id="input-area">
             <button id="vad-btn" title="免持模式：開放麥克風，直接說話、自動打斷與送出">🎧</button>
             <button id="mic-btn" title="按一下開始錄音，再按一下結束並送出">🎤</button>
@@ -213,6 +216,7 @@
         let playing = false;
         let playGeneration = 0;   // 打斷時 +1，讓還在跑的計時器/回呼失效
         let awaitingFirstChunk = false;  // 新一輪的第一段 reply_chunk 要取代「思考中」
+        let playbackVolume = 0.7;        // 語音播放音量（0~1），由音量 bar 控制
 
         // 專用來「解碼取時長」的 AudioContext（解碼不需要 running 狀態，suspended 也可）
         let decodeCtx = null;
@@ -293,7 +297,7 @@
             arm(Math.max(1500, Math.round(bytes.length / 44.1) + 700));
 
             try {
-                live2dModel.speak(url, { volume: 1.0 });  // 只負責播放＋對嘴
+                live2dModel.speak(url, { volume: playbackVolume });  // 只負責播放＋對嘴
             } catch (err) {
                 console.error('speak() 例外:', err);
                 finish();
@@ -412,25 +416,45 @@
         }
 
         // ── 免持模式（開放麥克風 + 能量門檻 VAD）────────────────────────
-        // 階段 A：純 JS 能量 VAD（Web Audio 算 RMS + 連續命中/漏失狀態機），零外部
-        // 資產、立刻能跑。偵測核心（_vadTick）之後可換成 vad-web 的 Silero。
-        // 開口→打斷 AI 並開始錄音；靜音一段→停止錄音並送出。回音靠 getUserMedia
-        // 的 echoCancellation 壓制；AI 說話時提高門檻，避免被自己的聲音誤觸發。
+        // 純 JS 能量 VAD（Web Audio 算 RMS + 連續命中/漏失狀態機），零外部資產。
+        // 用 ScriptProcessor 直接抓原始 PCM 到環形緩衝，開口時把「偵測前的一小段」
+        // 也含進去（預錄），避免句首被切掉；說完把整段編成 WAV 送出。用耳機時麥克風
+        // 收不到 AI 的聲音，故允許「講話中插話打斷」（需要較多連續命中，避免誤打斷）。
         let vadEnabled = false;
         let vadStream = null, vadCtx = null, vadAnalyser = null, vadTimer = null;
-        let vadRecorder = null, vadChunks = [];
+        let vadProc = null, vadSink = null;        // ScriptProcessor + 靜音輸出
+        let pcmRing = [], pcmRingLen = 0;           // 預錄環形緩衝（Float32 片段）
+        let capturing = false, capturedPcm = [];    // 目前這句收集到的樣本
         let _vadState = 'idle', _vadHit = 0, _vadMiss = 0, _aiSpokeUntil = 0;
-        // 送出語音後，AI 還要花幾秒生成才會開始播；這整段（含播放）都要暫停 VAD，
-        // 否則你的話尾/呼吸/雜音會被判成插話而取消掉正在生成的回覆（文字有、語音沒）。
+        // 送出語音後 AI 要花幾秒生成才開始播；這段不「自動」打斷（避免話尾/雜音取消
+        // 掉回覆），但仍允許你「刻意、明顯地」插話（bargeHits 比一般 hits 高）。
         let _awaitingResponse = false;
         const _vadBuf = new Float32Array(1024);
 
-        // 可在 Console 即時調：vadTune({ threshold: 0.03, hits: 3, misses: 25, graceMs: 400 })
-        // graceMs：AI 說完後再暫停偵測多久（毫秒），吃掉殘響/回授尾巴。
-        const vadCfg = { threshold: 0.006, hits: 2, misses: 30, graceMs: 400 };
+        // 可在 Console 即時調。prerollMs：句首往前多含多少毫秒；bargeHits：AI 回覆中
+        // 要連續幾幀才算「刻意插話打斷」（比一般 hits 高，避免雜音誤打斷）。
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 30, graceMs: 400, prerollMs: 300, bargeHits: 5 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }
+
+        // 把收集的 Float32 樣本編成 16-bit PCM WAV（後端 faster-whisper 會自行重取樣）。
+        function _encodeWav(chunks, sampleRate) {
+            let n = 0; for (const c of chunks) n += c.length;
+            const buf = new ArrayBuffer(44 + n * 2), view = new DataView(buf);
+            const wr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+            wr(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); wr(8, 'WAVE');
+            wr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+            view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+            wr(36, 'data'); view.setUint32(40, n * 2, true);
+            let o = 44;
+            for (const c of chunks) for (let i = 0; i < c.length; i++) {
+                const s = Math.max(-1, Math.min(1, c[i]));
+                view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true); o += 2;
+            }
+            return new Blob([buf], { type: 'audio/wav' });
+        }
 
         function _vadRms() {
             vadAnalyser.getFloatTimeDomainData(_vadBuf);
@@ -445,11 +469,11 @@
             if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
             const rms = _vadRms();
             if (_vadState === 'idle') {
-                // 半雙工：AI 說話期間（含結束後的緩衝）暫停「開始說話」偵測，避免她
-                // 被自己從喇叭回授的聲音誤判成使用者插話而自我打斷。能量 VAD + 不完美
-                // 的回音消除無法可靠區分人聲與 AI 聲，故先犧牲「講話中語音插話」。
-                if (_awaitingResponse || now < _aiSpokeUntil) { _vadHit = 0; return; }
-                if (rms >= vadCfg.threshold) { if (++_vadHit >= vadCfg.hits) { _vadHit = 0; _onSpeechStart(); } }
+                // AI 回覆中（生成或播放）允許插話打斷，但要更多連續命中（bargeHits），
+                // 避免話尾/雜音誤打斷；平時用一般 hits。
+                const inResponse = _awaitingResponse || _aiSpeaking() || now < _aiSpokeUntil;
+                const need = inResponse ? vadCfg.bargeHits : vadCfg.hits;
+                if (rms >= vadCfg.threshold) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
                 else _vadHit = 0;
             } else { // speaking
                 if (rms >= vadCfg.threshold) _vadMiss = 0;
@@ -461,17 +485,20 @@
             _vadState = 'speaking';
             console.log('[vad] 開始說話 → 打斷');
             stopAllAudio();                                   // 打斷 AI 播放
+            _awaitingResponse = false;                        // 新的一句，解除上一輪等待
             try { ws.send(JSON.stringify({ type: 'interrupt' })); } catch (e) {}  // 取消後端該輪
-            vadChunks = [];
-            try { if (vadRecorder && vadRecorder.state === 'inactive') vadRecorder.start(); } catch (e) {}
+            capturedPcm = pcmRing;                            // 種入預錄（偵測前的一小段）
+            pcmRing = []; pcmRingLen = 0;
+            capturing = true;
         }
 
         function _onSpeechEnd() {
             _vadState = 'idle';
-            _awaitingResponse = true;  // 立刻暫停 VAD，別讓話尾/雜音取消掉這輪回覆
+            _awaitingResponse = true;  // 生成期間先不自動打斷，別讓話尾/雜音取消這輪
             console.log('[vad] 說完 → 送出');
-            try { if (vadRecorder && vadRecorder.state !== 'inactive') vadRecorder.stop(); } catch (e) {}
-            // vadRecorder.onstop 會 sendUtterance；若仍在免持模式則自動重啟錄音。
+            capturing = false;
+            const pcm = capturedPcm; capturedPcm = [];
+            if (pcm.length && vadCtx) sendUtterance(_encodeWav(pcm, vadCtx.sampleRate));
         }
 
         async function enableOpenMic() {
@@ -495,16 +522,27 @@
             vadCtx = new (window.AudioContext || window.webkitAudioContext)();
             vadAnalyser = vadCtx.createAnalyser();
             vadAnalyser.fftSize = _vadBuf.length;
-            vadCtx.createMediaStreamSource(vadStream).connect(vadAnalyser);
+            const src = vadCtx.createMediaStreamSource(vadStream);
+            src.connect(vadAnalyser);
 
-            vadRecorder = new MediaRecorder(vadStream);
-            vadRecorder.ondataavailable = (e) => { if (e.data && e.data.size) vadChunks.push(e.data); };
-            vadRecorder.onstop = () => {
-                const blob = new Blob(vadChunks, { type: vadRecorder.mimeType || 'audio/webm' });
-                vadChunks = [];
-                sendUtterance(blob);
+            // ScriptProcessor 抓原始 PCM：說話前進環形緩衝（預錄），說話中累積到
+            // capturedPcm。需連到 destination 才會運作，但不寫輸出、且經 gain=0，
+            // 所以不外放、不回授。
+            vadProc = vadCtx.createScriptProcessor(2048, 1, 1);
+            vadProc.onaudioprocess = (e) => {
+                const copy = new Float32Array(e.inputBuffer.getChannelData(0));
+                if (capturing) {
+                    capturedPcm.push(copy);
+                } else {
+                    const maxRing = Math.ceil((vadCfg.prerollMs / 1000) * vadCtx.sampleRate);
+                    pcmRing.push(copy); pcmRingLen += copy.length;
+                    while (pcmRing.length > 1 && pcmRingLen - pcmRing[0].length >= maxRing) pcmRingLen -= pcmRing.shift().length;
+                }
             };
+            vadSink = vadCtx.createGain(); vadSink.gain.value = 0;
+            src.connect(vadProc); vadProc.connect(vadSink); vadSink.connect(vadCtx.destination);
 
+            capturing = false; capturedPcm = []; pcmRing = []; pcmRingLen = 0;
             _vadState = 'idle'; _vadHit = 0; _vadMiss = 0;
             vadEnabled = true;
             vadBtn.classList.add('active');
@@ -516,8 +554,9 @@
         function disableOpenMic() {
             vadEnabled = false;
             if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
-            try { if (vadRecorder && vadRecorder.state !== 'inactive') vadRecorder.stop(); } catch (e) {}
-            vadRecorder = null; vadChunks = [];
+            capturing = false; capturedPcm = []; pcmRing = []; pcmRingLen = 0;
+            if (vadProc) { try { vadProc.disconnect(); vadProc.onaudioprocess = null; } catch (e) {} vadProc = null; }
+            if (vadSink) { try { vadSink.disconnect(); } catch (e) {} vadSink = null; }
             if (vadStream) { vadStream.getTracks().forEach(t => t.stop()); vadStream = null; }
             if (vadCtx) { try { vadCtx.close(); } catch (e) {} vadCtx = null; }
             vadAnalyser = null; _vadState = 'idle';
@@ -571,6 +610,8 @@
         sendBtn.addEventListener('click', sendMessage);
         micBtn.addEventListener('click', toggleMic);
         vadBtn.addEventListener('click', toggleOpenMic);
+        const volSlider = document.getElementById('vol-slider');
+        volSlider.addEventListener('input', () => { playbackVolume = parseFloat(volSlider.value); });
         inputField.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
         });

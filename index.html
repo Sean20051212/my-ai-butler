@@ -479,8 +479,12 @@
             if (!wsReady) { dialogBox.style.display = 'block'; dialogBox.innerText = '連線中…請確認後端有在執行'; return; }
             resumeAudioContext();
             try {
+                // 刻意關閉 echoCancellation：它在開麥克風期間會把 Chromium 切到通訊
+                // 音訊模式，壓掉/改路由 WebAudio 的播放輸出，導致回覆合成完卻沒聲音
+                // （push-to-talk 沒事，是因為它播放前已關麥克風）。用耳機也不需要回音
+                // 消除；半雙工已避免 AI 說話時自我打斷。
                 vadStream = await navigator.mediaDevices.getUserMedia({
-                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
                 });
             } catch (e) {
                 console.error('麥克風存取失敗:', e);

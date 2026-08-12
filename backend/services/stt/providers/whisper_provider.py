@@ -39,6 +39,9 @@ class WhisperSTTProvider(BaseSTTProvider):
 
     def _get_model(self):
         if self._model is None:
+            import sys
+            print(f"[STT] loading whisper '{self._model_size}' on {self._device} "
+                  f"(python: {sys.executable})")
             if self._device == "cuda":
                 self._register_cuda_dll_dirs()
             # Heavy, optional import — kept out of module import so a missing
@@ -56,30 +59,39 @@ class WhisperSTTProvider(BaseSTTProvider):
     def _register_cuda_dll_dirs() -> None:
         """Put the CUDA DLLs on Windows' DLL search path.
 
-        ctranslate2 (faster-whisper's backend) needs cublas/cudnn at load time.
-        The nvidia-*-cu12 pip packages ship them under site-packages/nvidia/*/bin,
-        which Windows doesn't search by default — and PATH differs by launcher
-        (worked from Git Bash, failed under the start.bat cmd with
-        "cublas64_12.dll is not found"). Register those dirs explicitly.
+        ctranslate2 (faster-whisper's backend) needs cublas/cudnn/cudart at load
+        time. The nvidia-*-cu12 pip packages ship them under
+        site-packages/nvidia/*/bin, which Windows doesn't search by default and
+        which PATH exposes inconsistently across launchers ("cublas64_12.dll is
+        not found" under the start.bat cmd). Register those dirs both via
+        add_dll_directory *and* by prepending PATH — belt and suspenders, since
+        native loaders don't all honour add_dll_directory.
         """
         import glob
         import os
         import site
         import sys
 
-        if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
+        if sys.platform != "win32":
             return
         roots = list(site.getsitepackages())
         try:
             roots.append(site.getusersitepackages())
         except Exception:
             pass
+        dirs = []
         for root in roots:
-            for bin_dir in glob.glob(os.path.join(root, "nvidia", "*", "bin")):
+            dirs += glob.glob(os.path.join(root, "nvidia", "*", "bin"))
+        dirs = sorted(set(dirs))
+        for bin_dir in dirs:
+            if hasattr(os, "add_dll_directory"):
                 try:
                     os.add_dll_directory(bin_dir)
                 except Exception:
                     pass
+        if dirs:
+            os.environ["PATH"] = os.pathsep.join(dirs) + os.pathsep + os.environ.get("PATH", "")
+        print(f"[STT] CUDA DLL dirs registered ({len(dirs)}): {dirs}")
 
     def transcribe(self, audio: bytes) -> str:
         if not audio:

@@ -195,7 +195,9 @@ def main():
     global cosyvoice
     logging.info("COSYVOICE_HOME=%s", COSYVOICE_HOME)
     logging.info("Loading CosyVoice2 model from %s ...", MODEL_DIR)
-    cosyvoice = CosyVoice2(MODEL_DIR, load_jit=False, load_trt=False, fp16=False)
+    # fp16 half-precision inference — ~1.3-1.5x faster synthesis on the RTX
+    # 5070 Ti. Revert to fp16=False if voice quality regresses.
+    cosyvoice = CosyVoice2(MODEL_DIR, load_jit=False, load_trt=False, fp16=True)
     logging.info("Model loaded. sample_rate=%s. VRAM=%s", cosyvoice.sample_rate, _vram_report())
     _register_prompt_speaker()  # 預快取說話人以縮短單句延遲（失敗自動退回）
     server = ThreadingHTTPServer((HOST, PORT), Handler)

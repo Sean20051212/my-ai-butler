@@ -31,17 +31,44 @@ _ARTIFACT_RE = re.compile(
 )
 
 
+_vision_refreshing = False
+
+
+def _refresh_vision_in_background(state) -> None:
+    """Capture screen context off the critical path.
+
+    Perception (DOM → accessibility → VLM) costs ~3.5s and used to block every
+    reply. Instead we kick it off in the background and let this turn use the
+    last captured result (``state.latest_vision``); it updates for the next
+    turn. Only one capture runs at a time. One-turn-stale vision is fine for a
+    companion, and it removes ~3.5s from every reply.
+    """
+    global _vision_refreshing
+    if _vision_refreshing:
+        return
+    _vision_refreshing = True
+
+    async def _run():
+        global _vision_refreshing
+        try:
+            vision = await asyncio.to_thread(vision_chain.capture)
+            if vision is not None:
+                state.latest_vision = vision
+        except Exception as exc:  # pragma: no cover - perception is best-effort
+            print(f"vision refresh error: {exc}")
+        finally:
+            _vision_refreshing = False
+
+    asyncio.create_task(_run())
+
+
 async def _prepare_messages(message: str, state, memory) -> list:
-    """Perceive on demand and build the OpenAI-format message list.
+    """Perceive (in background) and build the OpenAI-format message list.
 
     Shared by the blocking (``run_turn``) and streaming (``run_turn_streaming``)
     paths so perception, memory injection and the role card stay identical.
     """
-    # Run vision off the event loop: sources may block (HTTP/screenshot) and the
-    # Playwright sync API refuses to run inside a running asyncio loop.
-    vision = await asyncio.to_thread(vision_chain.capture)
-    if vision is not None:
-        state.latest_vision = vision
+    _refresh_vision_in_background(state)  # non-blocking; this turn uses cached vision
 
     system_prompt = get_dynamic_system_prompt(state)
     memory_context = memory.query(message)

@@ -152,11 +152,14 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
     *register_queue*, if given, is called with the TTSTaskQueue so the caller
     can ``cancel_all()`` it on barge-in.
     """
+    turn_start = time.time()
     try:
         messages = await _prepare_messages(message, state, memory)
+        print(f"[TURN] 準備(視覺+記憶) {time.time() - turn_start:.2f}s")
 
         collected: list[str] = []
         emotion_seen = {"value": "neutral"}
+        _timing = {"first_audio": False}
 
         async def on_emotion(emotion):
             emotion_seen["value"] = emotion
@@ -164,6 +167,9 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
             await emit({"type": "emotion", "emotion": emotion})
 
         async def on_audio_ready(seq, audio):
+            if not _timing["first_audio"]:
+                _timing["first_audio"] = True
+                print(f"[TURN] 首段語音就緒(LLM+TTS) {time.time() - turn_start:.2f}s")
             print(f"[TTS] seq={seq} {'OK ' + str(len(audio)) + 'B' if audio else 'SILENT/FAIL'}")
             await emit({
                 "type": "audio",
@@ -185,6 +191,8 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
             clean = converter.convert(_ARTIFACT_RE.sub("", sentence.text)).strip()
             if not clean:
                 continue
+            if not collected:
+                print(f"[TURN] 首句文字就緒(LLM) {time.time() - turn_start:.2f}s")
             print(f"[SEG] {clean!r}")
             collected.append(clean)
             await emit({"type": "reply_chunk", "text": clean})

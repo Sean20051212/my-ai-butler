@@ -294,7 +294,7 @@
                 timer = setTimeout(finish, ms);
             };
             // 先用位元組估算（44.1 B/ms @ 22050Hz 16-bit），解碼成功再換精確時長。
-            arm(Math.max(1500, Math.round(bytes.length / 44.1) + 700));
+            arm(Math.max(1200, Math.round(bytes.length / 44.1) + 400));
 
             try {
                 live2dModel.speak(url, { volume: playbackVolume });  // 只負責播放＋對嘴
@@ -305,7 +305,7 @@
             }
 
             getDecodeCtx().decodeAudioData(bytes.buffer.slice(0))
-                .then((buf) => arm(buf.duration * 1000 + 700))
+                .then((buf) => arm(buf.duration * 1000 + 400))
                 .catch(() => {});
         }
 
@@ -433,7 +433,7 @@
 
         // 可在 Console 即時調。prerollMs：句首往前多含多少毫秒；bargeHits：AI 回覆中
         // 要連續幾幀才算「刻意插話打斷」（比一般 hits 高，避免雜音誤打斷）。
-        const vadCfg = { threshold: 0.006, hits: 2, misses: 30, graceMs: 400, prerollMs: 300, bargeHits: 5 };
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 18, graceMs: 400, prerollMs: 300, bargeHits: 5 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }

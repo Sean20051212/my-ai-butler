@@ -13,6 +13,10 @@ for /f "tokens=5" %%a in ('netstat -ano 2^>nul ^| findstr ":8000 " ^| findstr "L
 timeout /t 1 /nobreak >nul
 
 echo [2/5] Checking Ollama (port 11434)...
+REM Keep the chat model resident for 30 min of idle so it isn't cold-loaded
+REM (several seconds) between conversations. Only applies when start.bat
+REM launches Ollama; if it's already running, set OLLAMA_KEEP_ALIVE globally.
+set OLLAMA_KEEP_ALIVE=30m
 netstat -ano | findstr ":11434 " | findstr "LISTENING" >nul 2>&1
 if %errorlevel% == 0 (
     echo     Ollama already running - skipping.

@@ -57,7 +57,10 @@ class WhisperSTTProvider(BaseSTTProvider):
         segments, _info = self._get_model().transcribe(
             io.BytesIO(audio),
             language=self._language,
-            beam_size=5,
+            # Greedy decoding (beam_size=1) is ~30-40% faster than beam search
+            # with only a small accuracy cost — worth it since STT is the biggest
+            # serial blocker in the response pipeline.
+            beam_size=1,
             # Silero VAD strips non-speech before transcription. Without it,
             # Whisper hallucinates on silence — typically YouTube-subtitle
             # credits ("字幕by…", "謝謝觀看") baked into its training data. With

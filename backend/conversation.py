@@ -32,6 +32,10 @@ _ARTIFACT_RE = re.compile(
 
 
 _vision_refreshing = False
+_last_vision_refresh = 0.0
+# Screen awareness is background and coarse; refresh at most this often so the
+# last-resort VLM (llava) isn't reloaded constantly. Two-minute-stale is fine.
+_VISION_REFRESH_INTERVAL = 120.0
 
 
 def _refresh_vision_in_background(state) -> None:
@@ -40,13 +44,14 @@ def _refresh_vision_in_background(state) -> None:
     Perception (DOM → accessibility → VLM) costs ~3.5s and used to block every
     reply. Instead we kick it off in the background and let this turn use the
     last captured result (``state.latest_vision``); it updates for the next
-    turn. Only one capture runs at a time. One-turn-stale vision is fine for a
-    companion, and it removes ~3.5s from every reply.
+    turn. Throttled and single-flight so the VLM isn't run every turn.
     """
-    global _vision_refreshing
-    if _vision_refreshing:
+    global _vision_refreshing, _last_vision_refresh
+    now = time.monotonic()
+    if _vision_refreshing or (now - _last_vision_refresh) < _VISION_REFRESH_INTERVAL:
         return
     _vision_refreshing = True
+    _last_vision_refresh = now
 
     async def _run():
         global _vision_refreshing

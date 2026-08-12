@@ -39,6 +39,8 @@ class WhisperSTTProvider(BaseSTTProvider):
 
     def _get_model(self):
         if self._model is None:
+            if self._device == "cuda":
+                self._register_cuda_dll_dirs()
             # Heavy, optional import — kept out of module import so a missing
             # dependency only surfaces when voice input is actually used.
             from faster_whisper import WhisperModel
@@ -49,6 +51,35 @@ class WhisperSTTProvider(BaseSTTProvider):
                 compute_type=self._compute_type,
             )
         return self._model
+
+    @staticmethod
+    def _register_cuda_dll_dirs() -> None:
+        """Put the CUDA DLLs on Windows' DLL search path.
+
+        ctranslate2 (faster-whisper's backend) needs cublas/cudnn at load time.
+        The nvidia-*-cu12 pip packages ship them under site-packages/nvidia/*/bin,
+        which Windows doesn't search by default — and PATH differs by launcher
+        (worked from Git Bash, failed under the start.bat cmd with
+        "cublas64_12.dll is not found"). Register those dirs explicitly.
+        """
+        import glob
+        import os
+        import site
+        import sys
+
+        if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
+            return
+        roots = list(site.getsitepackages())
+        try:
+            roots.append(site.getusersitepackages())
+        except Exception:
+            pass
+        for root in roots:
+            for bin_dir in glob.glob(os.path.join(root, "nvidia", "*", "bin")):
+                try:
+                    os.add_dll_directory(bin_dir)
+                except Exception:
+                    pass
 
     def transcribe(self, audio: bytes) -> str:
         if not audio:

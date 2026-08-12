@@ -18,3 +18,7 @@ chromadb
 #   The model is downloaded on first use; without this package voice input is
 #   unavailable but text chat keeps working.
 faster-whisper
+#   To run whisper on the GPU (WHISPER_DEVICE=cuda) also install the CUDA libs:
+#     pip install nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-runtime-cu12
+#   All three are needed (cublas depends on cudart); the app registers their
+#   site-packages/nvidia/*/bin dirs on the DLL search path so Windows finds them.

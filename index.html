@@ -433,7 +433,8 @@
 
         // 可在 Console 即時調。prerollMs：句首往前多含多少毫秒；bargeHits：AI 回覆中
         // 要連續幾幀才算「刻意插話打斷」（比一般 hits 高，避免雜音誤打斷）。
-        const vadCfg = { threshold: 0.006, hits: 2, misses: 18, graceMs: 400, prerollMs: 300, bargeHits: 5 };
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 18, graceMs: 400, prerollMs: 300,
+                         bargeIn: false, bargeThreshold: 0.03, bargeHits: 5 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }
@@ -469,11 +470,14 @@
             if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
             const rms = _vadRms();
             if (_vadState === 'idle') {
-                // AI 回覆中（生成或播放）允許插話打斷，但要更多連續命中（bargeHits），
-                // 避免話尾/雜音誤打斷；平時用一般 hits。
                 const inResponse = _awaitingResponse || _aiSpeaking() || now < _aiSpokeUntil;
+                // 預設半雙工：AI 回覆期間不偵測，避免安靜麥克風下的雜音/呼吸誤觸發、
+                // 把正在播的語音切掉（這正是「有回覆卻沒聲音」的原因）。想要「講話中
+                // 插話打斷」可 vadTune({ bargeIn: true })，屆時用較高門檻避免誤打斷。
+                if (inResponse && !vadCfg.bargeIn) { _vadHit = 0; return; }
+                const thr = inResponse ? vadCfg.bargeThreshold : vadCfg.threshold;
                 const need = inResponse ? vadCfg.bargeHits : vadCfg.hits;
-                if (rms >= vadCfg.threshold) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
+                if (rms >= thr) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
                 else _vadHit = 0;
             } else { // speaking
                 if (rms >= vadCfg.threshold) _vadMiss = 0;

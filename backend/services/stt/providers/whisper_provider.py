@@ -3,6 +3,7 @@ import io
 from backend.config import (
     WHISPER_COMPUTE_TYPE,
     WHISPER_DEVICE,
+    WHISPER_INITIAL_PROMPT,
     WHISPER_LANGUAGE,
     WHISPER_MODEL_SIZE,
 )
@@ -29,12 +30,15 @@ class WhisperSTTProvider(BaseSTTProvider):
         device: str = WHISPER_DEVICE,
         compute_type: str = WHISPER_COMPUTE_TYPE,
         language: str = WHISPER_LANGUAGE,
+        initial_prompt: str = WHISPER_INITIAL_PROMPT,
     ) -> None:
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
         # "" means auto-detect; default is "zh" (Chinese-primary butler).
         self._language = language or None
+        # Biases decoding toward proper nouns like 芙寧娜; "" → no bias.
+        self._initial_prompt = initial_prompt or None
         self._model = None  # lazily loaded on first transcribe()
 
     def _get_model(self):
@@ -100,6 +104,8 @@ class WhisperSTTProvider(BaseSTTProvider):
         segments, _info = self._get_model().transcribe(
             io.BytesIO(audio),
             language=self._language,
+            # Bias decoding toward proper nouns (e.g. 芙寧娜) whisper mangles.
+            initial_prompt=self._initial_prompt,
             # Greedy decoding (beam_size=1) is ~30-40% faster than beam search
             # with only a small accuracy cost — worth it since STT is the biggest
             # serial blocker in the response pipeline.

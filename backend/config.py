@@ -36,6 +36,9 @@ WHISPER_DEVICE       = os.getenv("WHISPER_DEVICE",       "cpu")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
 # Transcription language. "zh" for the Chinese-primary butler; "" = auto-detect.
 WHISPER_LANGUAGE     = os.getenv("WHISPER_LANGUAGE",     "zh")
+# Biases the decoder toward these words (proper nouns whisper otherwise mangles,
+# e.g. the name 芙寧娜). Treated as prior context; keep it short. "" disables.
+WHISPER_INITIAL_PROMPT = os.getenv("WHISPER_INITIAL_PROMPT", "芙寧娜、芙卡洛斯")
 
 # --- Audio cache ---
 AUDIO_CACHE_DIR = Path(os.getenv("AUDIO_CACHE_DIR", str(PROJECT_DIR / "cache" / "audio")))

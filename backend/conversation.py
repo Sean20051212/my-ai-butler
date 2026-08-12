@@ -213,9 +213,11 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
         if register_queue is not None:
             register_queue(tts_queue)
 
-        # Segment by whole sentences (no tiny comma fragments), merging any
-        # sentence shorter than min_len so slow TTS gets coherent chunks.
-        segmenter = SentenceSegmenter(faster_first_response=False, min_len=8)
+        # Segment by sentences, merging sub-min_len bits. faster_first_response
+        # splits the first sentence at its first comma so a long opening line's
+        # front half starts synthesising immediately — min_len guards against
+        # tiny fragments (no lone "哼哼，"), so first audio lands ~2s sooner.
+        segmenter = SentenceSegmenter(faster_first_response=True, min_len=8)
         text_stream = _emotion_then_text(llm_provider.chat_stream(messages), on_emotion)
 
         async for sentence in segmenter.process_stream(text_stream):

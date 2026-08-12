@@ -27,6 +27,7 @@ audio is streaming.
 
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -87,9 +88,16 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
             audio = msg.get("bytes")
             if audio is not None:
-                # A complete recorded utterance. Transcription blocks for a few
-                # seconds (CPU whisper), so run it off the event loop.
-                text = (await asyncio.to_thread(stt_provider.transcribe, audio)).strip()
+                # A complete recorded utterance. Transcription blocks (CPU/GPU
+                # whisper), so run it off the event loop. Guard it so an STT
+                # error can't drop the whole connection, and log timing.
+                t0 = time.time()
+                try:
+                    text = (await asyncio.to_thread(stt_provider.transcribe, audio)).strip()
+                    print(f"[STT] {time.time() - t0:.2f}s -> {text!r}")
+                except Exception as exc:
+                    print(f"[STT] 失敗（{time.time() - t0:.2f}s）: {exc}")
+                    text = ""
                 await ws.send_json({"type": "transcript", "text": text})
                 if text:
                     await start_turn(text)

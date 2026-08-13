@@ -117,7 +117,7 @@ class MemoryService:
             entry = (
                 f"\n## {timestamp} — {emotion}\n"
                 f"**你說：** {user_msg}\n"
-                f"**八千代：** {reply}\n"
+                f"**芙寧娜：** {reply}\n"
                 f"*[trust: {state.trust_level} | "
                 f"stress: {state.stress_level} | "
                 f"energy: {state.energy_level}]*\n"

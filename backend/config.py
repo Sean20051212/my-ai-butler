@@ -14,6 +14,9 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 CHAT_MODEL      = os.getenv("CHAT_MODEL",      "qwen2.5:7b")
 VISION_MODEL    = os.getenv("VISION_MODEL",    "llava")
+# Higher temperature + frequency penalty make replies less canned/robotic.
+# Tune CHAT_TEMPERATURE up (livelier, riskier) or down (safer) to taste.
+CHAT_TEMPERATURE = float(os.getenv("CHAT_TEMPERATURE", "0.7"))
 
 # --- Vision (on-demand perception) ---
 # CDP endpoint of the user's browser for DOM-based perception (highest

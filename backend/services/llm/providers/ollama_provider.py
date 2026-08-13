@@ -2,7 +2,7 @@ import asyncio
 
 from openai import OpenAI
 
-from backend.config import CHAT_MODEL, OLLAMA_BASE_URL
+from backend.config import CHAT_MODEL, CHAT_TEMPERATURE, OLLAMA_BASE_URL
 from backend.services.llm.base import BaseLLMProvider
 
 # Sentinel so a blocking generator drained in a thread can signal "no more".
@@ -25,7 +25,8 @@ class OllamaProvider(BaseLLMProvider):
         completion = self._client.chat.completions.create(
             model=CHAT_MODEL,
             messages=messages,
-            temperature=0.4,
+            temperature=CHAT_TEMPERATURE,
+            frequency_penalty=0.3,
         )
         return completion.choices[0].message.content
 
@@ -40,7 +41,8 @@ class OllamaProvider(BaseLLMProvider):
             self._client.chat.completions.create,
             model=CHAT_MODEL,
             messages=messages,
-            temperature=0.4,
+            temperature=CHAT_TEMPERATURE,
+            frequency_penalty=0.3,
             stream=True,
         )
 

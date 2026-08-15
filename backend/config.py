@@ -18,6 +18,14 @@ VISION_MODEL    = os.getenv("VISION_MODEL",    "llava")
 # Tune CHAT_TEMPERATURE up (livelier, riskier) or down (safer) to taste.
 CHAT_TEMPERATURE = float(os.getenv("CHAT_TEMPERATURE", "0.7"))
 
+# --- Cloud LLM (LLM_PROVIDER=cloud) ---
+# Any OpenAI-compatible endpoint: OpenAI / DeepSeek / OpenRouter / Groq / Qwen …
+# Sends conversation to an external service — needs internet, costs money,
+# and is no longer local/private.
+CLOUD_API_KEY  = os.getenv("CLOUD_API_KEY",  "")
+CLOUD_BASE_URL = os.getenv("CLOUD_BASE_URL", "https://api.openai.com/v1")
+CLOUD_MODEL    = os.getenv("CLOUD_MODEL",    "gpt-4o-mini")
+
 # --- Vision (on-demand perception) ---
 # CDP endpoint of the user's browser for DOM-based perception (highest
 # priority). Requires the browser launched with --remote-debugging-port.

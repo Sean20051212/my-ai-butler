@@ -22,9 +22,11 @@ CHAT_TEMPERATURE = float(os.getenv("CHAT_TEMPERATURE", "0.7"))
 # Any OpenAI-compatible endpoint: OpenAI / DeepSeek / OpenRouter / Groq / Qwen …
 # Sends conversation to an external service — needs internet, costs money,
 # and is no longer local/private.
-CLOUD_API_KEY  = os.getenv("CLOUD_API_KEY",  "")
-CLOUD_BASE_URL = os.getenv("CLOUD_BASE_URL", "https://api.openai.com/v1")
-CLOUD_MODEL    = os.getenv("CLOUD_MODEL",    "gpt-4o-mini")
+# .strip() so a stray space in .env (e.g. a trailing space after the URL)
+# doesn't produce a malformed request.
+CLOUD_API_KEY  = os.getenv("CLOUD_API_KEY",  "").strip()
+CLOUD_BASE_URL = os.getenv("CLOUD_BASE_URL", "https://api.openai.com/v1").strip()
+CLOUD_MODEL    = os.getenv("CLOUD_MODEL",    "gpt-4o-mini").strip()
 
 # --- Vision (on-demand perception) ---
 # CDP endpoint of the user's browser for DOM-based perception (highest

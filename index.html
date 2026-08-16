@@ -175,6 +175,9 @@
                     if (msg.text) {
                         inputField.value = msg.text;  // 讓你看到辨識到什麼
                     } else {
+                        // 空辨識 → 後端不會開一輪、不會送 turn_end，所以要在這裡
+                        // 解除等待旗標，否則免持 VAD 會永久卡住不再偵測。
+                        _awaitingResponse = false;
                         dialogBox.style.display = 'block';
                         dialogBox.innerText = '（沒聽清楚，再說一次？）';
                     }

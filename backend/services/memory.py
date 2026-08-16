@@ -190,7 +190,10 @@ class MemoryService:
     def _embed(self, text: str) -> list[float]:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/embed",
-            json={"model": EMBED_MODEL, "input": text},
+            # keep_alive keeps the tiny (~323MB) embed model resident so memory
+            # queries don't pay a ~1.5s cold reload each turn (which showed up as
+            # a slow "準備" step). Cheap to keep warm.
+            json={"model": EMBED_MODEL, "input": text, "keep_alive": "30m"},
             timeout=30,
         )
         resp.raise_for_status()

@@ -12,7 +12,8 @@ _STREAM_DONE = object()
 class OllamaProvider(BaseLLMProvider):
     """Local inference via Ollama's OpenAI-compatible endpoint."""
 
-    def __init__(self) -> None:
+    def __init__(self, model: str = CHAT_MODEL) -> None:
+        self._model = model
         # Module-equivalent client, re-used across requests.
         self._client = OpenAI(
             base_url=f"{OLLAMA_BASE_URL}/v1",
@@ -23,7 +24,7 @@ class OllamaProvider(BaseLLMProvider):
         # Plain-text output ([emotion]spoken text); no JSON mode now that the
         # reply is streamed sentence by sentence.
         completion = self._client.chat.completions.create(
-            model=CHAT_MODEL,
+            model=self._model,
             messages=messages,
             temperature=CHAT_TEMPERATURE,
             frequency_penalty=0.3,
@@ -39,7 +40,7 @@ class OllamaProvider(BaseLLMProvider):
         """
         stream = await asyncio.to_thread(
             self._client.chat.completions.create,
-            model=CHAT_MODEL,
+            model=self._model,
             messages=messages,
             temperature=CHAT_TEMPERATURE,
             frequency_penalty=0.3,

@@ -37,6 +37,9 @@ db/
 # 長期記憶 vault（個人資料、對話紀錄，不進版控）
 memory_vault/
 
+# 執行期設定（GUI 設定面板寫入，個人偏好，不進版控）
+data/settings.json
+
 # Audio cache (generated at runtime)
 cache/audio/*.wav
 

@@ -13,15 +13,35 @@ import base64
 import re
 import time
 
-from backend.services.llm import get_dynamic_system_prompt, get_llm_provider
+from backend import runtime_config
+from backend.services.llm import get_dynamic_system_prompt
 from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
+from backend.services.llm.providers.cloud_provider import CloudLLMProvider
+from backend.services.llm.providers.ollama_provider import OllamaProvider
 from backend.services.sentence_segmenter import SentenceSegmenter
 from backend.services.tts import TTSCache, get_tts_provider
 from backend.services.tts_task_queue import TTSTaskQueue
 from backend.services.vision import get_vision_chain
 from backend.utils.text import converter
 
-llm_provider = get_llm_provider()
+
+def _build_llm():
+    """Build the active LLM provider from the current runtime settings."""
+    if runtime_config.get("llm_provider") == "cloud":
+        return CloudLLMProvider(model=runtime_config.get("cloud_model"))
+    return OllamaProvider(model=runtime_config.get("chat_model"))
+
+
+llm_provider = _build_llm()
+
+
+def reload_llm() -> str:
+    """Rebuild the active LLM provider (call after the settings change)."""
+    global llm_provider
+    llm_provider = _build_llm()
+    return type(llm_provider).__name__
+
+
 vision_chain = get_vision_chain()
 tts_cache    = TTSCache(get_tts_provider())
 

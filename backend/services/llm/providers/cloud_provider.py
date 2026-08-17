@@ -24,7 +24,8 @@ class CloudLLMProvider(BaseLLMProvider):
     and no longer being local/private.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, model: str = CLOUD_MODEL) -> None:
+        self._model = model
         # Construct with a placeholder so import/factory never fails; the real
         # check happens on first use with a clear message.
         self._client = OpenAI(base_url=CLOUD_BASE_URL, api_key=CLOUD_API_KEY or "not-set")
@@ -39,7 +40,7 @@ class CloudLLMProvider(BaseLLMProvider):
     def chat(self, messages: list) -> str:
         self._require_key()
         completion = self._client.chat.completions.create(
-            model=CLOUD_MODEL,
+            model=self._model,
             messages=messages,
             temperature=CHAT_TEMPERATURE,
             frequency_penalty=0.3,
@@ -50,7 +51,7 @@ class CloudLLMProvider(BaseLLMProvider):
         self._require_key()
         stream = await asyncio.to_thread(
             self._client.chat.completions.create,
-            model=CLOUD_MODEL,
+            model=self._model,
             messages=messages,
             temperature=CHAT_TEMPERATURE,
             frequency_penalty=0.3,

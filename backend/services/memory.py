@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import requests
 
+from backend import runtime_config
 from backend.config import (
     CHROMA_DB_PATH,
     EMBED_MODEL,
@@ -73,7 +74,7 @@ class MemoryService:
 
     def query(self, text: str, n_results: int = 3) -> str:
         """Return the top *n_results* relevant chunks as a formatted string."""
-        if not self.enabled or self._col.count() == 0:
+        if not self.enabled or not runtime_config.get("memory_enabled") or self._col.count() == 0:
             return ""
         try:
             embedding = self._embed(text)
@@ -104,7 +105,7 @@ class MemoryService:
         state:     "CharacterState",
     ) -> None:
         """Append a conversation entry to today's memory file and re-index it."""
-        if not self.enabled:
+        if not self.enabled or not runtime_config.get("memory_enabled"):
             return
         try:
             memory_dir = self.vault / "AI-Butler-Memory"

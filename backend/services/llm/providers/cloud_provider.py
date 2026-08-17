@@ -24,18 +24,21 @@ class CloudLLMProvider(BaseLLMProvider):
     and no longer being local/private.
     """
 
-    def __init__(self, model: str = CLOUD_MODEL) -> None:
+    def __init__(
+        self,
+        base_url: str = CLOUD_BASE_URL,
+        api_key: str = CLOUD_API_KEY,
+        model: str = CLOUD_MODEL,
+    ) -> None:
         self._model = model
+        self._api_key = api_key
         # Construct with a placeholder so import/factory never fails; the real
         # check happens on first use with a clear message.
-        self._client = OpenAI(base_url=CLOUD_BASE_URL, api_key=CLOUD_API_KEY or "not-set")
+        self._client = OpenAI(base_url=base_url, api_key=api_key or "not-set")
 
-    @staticmethod
-    def _require_key() -> None:
-        if not CLOUD_API_KEY:
-            raise ValueError(
-                "LLM_PROVIDER=cloud 但 CLOUD_API_KEY 未設定——請在 .env 填入雲端 API 金鑰。"
-            )
+    def _require_key(self) -> None:
+        if not self._api_key:
+            raise ValueError("外部模型未設定 API 金鑰，請在設定面板為它填入 key。")
 
     def chat(self, messages: list) -> str:
         self._require_key()

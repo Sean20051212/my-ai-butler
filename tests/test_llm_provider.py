@@ -23,10 +23,8 @@ def test_factory_unknown_provider_raises(monkeypatch):
     assert "does-not-exist" in str(exc.value)
 
 
-def test_cloud_provider_requires_api_key(monkeypatch):
-    # Without CLOUD_API_KEY set, using the cloud provider fails with a clear
-    # message instead of a confusing auth error deep in the SDK.
-    import backend.services.llm.providers.cloud_provider as cp
-    monkeypatch.setattr(cp, "CLOUD_API_KEY", "")
-    with pytest.raises(ValueError, match="CLOUD_API_KEY"):
-        CloudLLMProvider().chat([])
+def test_cloud_provider_requires_api_key():
+    # An external model with no key fails with a clear message instead of a
+    # confusing auth error deep in the SDK.
+    with pytest.raises(ValueError, match="金鑰"):
+        CloudLLMProvider(api_key="").chat([])

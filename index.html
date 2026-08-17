@@ -20,6 +20,11 @@
         #settings-panel .set-row input[type=range] { flex: 1; cursor: pointer; }
         #settings-panel .set-row input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
         #settings-panel .set-row select, #settings-panel .set-row input[type=text] { max-width: 120px; padding: 3px; border-radius: 4px; border: none; }
+        #settings-panel select:disabled { opacity: 0.4; cursor: not-allowed; }
+        #settings-panel .set-mini { padding: 4px 8px; border: none; border-radius: 5px; background: #444; color: #fff; cursor: pointer; font-size: 12px; }
+        #settings-panel .set-mini:hover { background: #555; }
+        #settings-panel #cloud-form { display: none; flex-direction: column; gap: 5px; margin: 6px 0; }
+        #settings-panel #cloud-form input { padding: 5px; border-radius: 4px; border: none; font-size: 12px; }
         #settings-panel .set-btn { width: 100%; margin-top: 6px; padding: 6px; border: none; border-radius: 6px; background: #0984e3; color: #fff; cursor: pointer; }
         #settings-panel .set-btn:hover { background: #0b6fbf; }
         #user-input { flex-grow: 1; padding: 10px; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
@@ -53,8 +58,19 @@
         <button id="set-reset-cam" class="set-btn">重置鏡頭</button>
 
         <div class="set-sec">🧠 大腦</div>
-        <label class="set-row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">雲端(聰明)</option></select></label>
-        <label class="set-row"><span>模型</span><input type="text" id="set-model" placeholder="模型名"></label>
+        <label class="set-row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">外部(聰明)</option></select></label>
+        <label class="set-row"><span>外部模型</span><select id="set-cloud"></select></label>
+        <div class="set-row" style="justify-content:flex-end; gap:6px">
+            <button id="set-cloud-del" class="set-mini" title="刪除選中的外部模型">🗑</button>
+            <button id="set-cloud-add" class="set-mini">＋ 新增</button>
+        </div>
+        <div id="cloud-form">
+            <input type="text" id="cf-name" placeholder="名稱（例：deepseek）">
+            <input type="text" id="cf-url" placeholder="base_url（例：https://api.deepseek.com/v1）">
+            <input type="text" id="cf-model" placeholder="模型（例：deepseek-chat）">
+            <input type="password" id="cf-key" placeholder="API key">
+            <button id="cf-save" class="set-btn">儲存並使用</button>
+        </div>
 
         <div class="set-sec">💾 記憶</div>
         <label class="set-row"><span>長期記憶</span><input type="checkbox" id="set-memory"></label>
@@ -680,7 +696,10 @@
         const setZoom = document.getElementById('set-zoom');
         const setResetCam = document.getElementById('set-reset-cam');
         const setLlm = document.getElementById('set-llm');
-        const setModel = document.getElementById('set-model');
+        const setCloud = document.getElementById('set-cloud');
+        const setCloudAdd = document.getElementById('set-cloud-add');
+        const setCloudDel = document.getElementById('set-cloud-del');
+        const cloudForm = document.getElementById('cloud-form');
         const setMemory = document.getElementById('set-memory');
 
         function _refreshPanel() {
@@ -725,16 +744,45 @@
                 return await r.json();
             } catch (e) { return null; }
         }
+        const CLOUD_API = 'http://127.0.0.1:8000/cloud-providers';
+        async function _addCloudProvider(body) {
+            try { return await (await fetch(CLOUD_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json(); } catch (e) { return null; }
+        }
+        async function _deleteCloudProvider(name) {
+            try { return await (await fetch(CLOUD_API + '/' + encodeURIComponent(name), { method: 'DELETE' })).json(); } catch (e) { return null; }
+        }
+
         function _applyBackendToPanel(s) {
             if (!s) return;
             setLlm.value = s.llm_provider;
-            setModel.value = (s.llm_provider === 'cloud') ? (s.cloud_model || '') : (s.chat_model || '');
+            setCloud.innerHTML = '';
+            (s.cloud_providers || []).forEach((p) => {
+                const o = document.createElement('option');
+                o.value = p.name; o.textContent = p.name + '（' + p.model + '）';
+                setCloud.appendChild(o);
+            });
+            if (s.active_cloud) setCloud.value = s.active_cloud;
+            const isLocal = (s.llm_provider !== 'cloud');   // 本地時外部下拉反灰
+            setCloud.disabled = isLocal;
+            setCloudDel.disabled = isLocal || !(s.cloud_providers || []).length;
             setMemory.checked = !!s.memory_enabled;
         }
+
         setLlm.addEventListener('change', async () => { _applyBackendToPanel(await _postBackendSettings({ llm_provider: setLlm.value })); });
-        setModel.addEventListener('change', async () => {
-            const key = (setLlm.value === 'cloud') ? 'cloud_model' : 'chat_model';
-            await _postBackendSettings({ [key]: setModel.value.trim() });
+        setCloud.addEventListener('change', async () => { _applyBackendToPanel(await _postBackendSettings({ active_cloud: setCloud.value })); });
+        setCloudAdd.addEventListener('click', () => { cloudForm.style.display = (cloudForm.style.display === 'flex') ? 'none' : 'flex'; });
+        setCloudDel.addEventListener('click', async () => { if (setCloud.value) _applyBackendToPanel(await _deleteCloudProvider(setCloud.value)); });
+        document.getElementById('cf-save').addEventListener('click', async () => {
+            const name = document.getElementById('cf-name').value.trim();
+            const base_url = document.getElementById('cf-url').value.trim();
+            const model = document.getElementById('cf-model').value.trim();
+            const api_key = document.getElementById('cf-key').value.trim();
+            if (!name || !base_url || !model || !api_key) { dialogBox.style.display = 'block'; dialogBox.innerText = '新增外部模型：四個欄位都要填。'; return; }
+            await _addCloudProvider({ name, base_url, model, api_key });
+            await _postBackendSettings({ llm_provider: 'cloud' });   // 加完自動切到外部並選它
+            _applyBackendToPanel(await _fetchBackendSettings());
+            cloudForm.style.display = 'none';
+            ['cf-name', 'cf-url', 'cf-model', 'cf-key'].forEach(id => document.getElementById(id).value = '');
         });
         setMemory.addEventListener('change', async () => { await _postBackendSettings({ memory_enabled: setMemory.checked }); });
         inputField.addEventListener('keypress', (e) => {

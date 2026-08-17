@@ -28,7 +28,12 @@ from backend.utils.text import converter
 def _build_llm():
     """Build the active LLM provider from the current runtime settings."""
     if runtime_config.get("llm_provider") == "cloud":
-        return CloudLLMProvider(model=runtime_config.get("cloud_model"))
+        prov = runtime_config.active_cloud_provider()
+        if prov:
+            return CloudLLMProvider(
+                base_url=prov["base_url"], api_key=prov.get("api_key", ""), model=prov["model"],
+            )
+        return CloudLLMProvider()  # nothing configured → fall back to .env defaults
     return OllamaProvider(model=runtime_config.get("chat_model"))
 
 

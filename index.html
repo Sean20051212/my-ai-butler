@@ -9,9 +9,18 @@
         #drag-zone { position: absolute; top: 0; left: 0; width: 100vw; height: calc(100vh - 100px); z-index: 5; cursor: move; }
         #chat-container { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; }
         #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 15px; border-radius: 10px; margin-bottom: 10px; width: 100%; text-align: center; font-size: 16px; display: none; text-shadow: 1px 1px 2px black; }
-        #controls-row { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 8px; color: #fff; font-size: 14px; text-shadow: 1px 1px 2px black; }
-        #vol-slider { flex-grow: 1; cursor: pointer; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        /* ── 設定面板 ── */
+        #settings-btn { position: absolute; top: 8px; right: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
+        #settings-btn:hover { background: rgba(0,0,0,0.7); }
+        #settings-panel { position: absolute; top: 46px; right: 8px; z-index: 20; display: none; width: 230px; padding: 12px 14px; background: rgba(20,20,25,0.9); border-radius: 10px; color: #eee; font-size: 13px; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
+        #settings-panel .set-head { font-size: 15px; font-weight: bold; margin-bottom: 10px; }
+        #settings-panel .set-sec { margin: 12px 0 4px; color: #9ecbff; font-weight: bold; }
+        #settings-panel .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+        #settings-panel .set-row input[type=range] { flex: 1; cursor: pointer; }
+        #settings-panel .set-row input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
+        #settings-panel .set-btn { width: 100%; margin-top: 6px; padding: 6px; border: none; border-radius: 6px; background: #0984e3; color: #fff; cursor: pointer; }
+        #settings-panel .set-btn:hover { background: #0b6fbf; }
         #user-input { flex-grow: 1; padding: 10px; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
         #send-btn { padding: 10px 20px; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 5px 5px 0; cursor: pointer; transition: background 0.2s; }
         #send-btn:hover { background: #d63031; }
@@ -26,7 +35,23 @@
 </head>
 <body>
     <div id="drag-zone"></div>
-    
+
+    <button id="settings-btn" title="設定">⚙️</button>
+    <div id="settings-panel">
+        <div class="set-head">設定</div>
+
+        <label class="set-row"><span>🔊 音量</span><input type="range" id="set-vol" min="0" max="1" step="0.05"></label>
+
+        <div class="set-sec">🎧 語音</div>
+        <label class="set-row"><span>免持模式</span><input type="checkbox" id="set-handsfree"></label>
+        <label class="set-row"><span>靈敏度</span><input type="range" id="set-vad-sens" min="0" max="1" step="0.05"></label>
+        <label class="set-row"><span>講話中可打斷</span><input type="checkbox" id="set-bargein"></label>
+
+        <div class="set-sec">🎥 畫面</div>
+        <label class="set-row"><span>鏡頭遠近</span><input type="range" id="set-zoom" min="1" max="4" step="0.1"></label>
+        <button id="set-reset-cam" class="set-btn">重置鏡頭</button>
+    </div>
+
     <script src="pixi.v8.min.js"></script>
     <script src="pixi-sound.min.js"></script>
     <script src="live2dcubismcore.min.js"></script>
@@ -34,7 +59,6 @@
     
     <div id="chat-container">
         <div id="dialogue-box"></div>
-        <div id="controls-row">🔊<input type="range" id="vol-slider" min="0" max="1" step="0.05" value="0.3"></div>
         <div id="input-area">
             <button id="vad-btn" title="免持模式：開放麥克風，直接說話、自動打斷與送出">🎧</button>
             <button id="mic-btn" title="按一下開始錄音，再按一下結束並送出">🎤</button>
@@ -617,8 +641,66 @@
         sendBtn.addEventListener('click', sendMessage);
         micBtn.addEventListener('click', toggleMic);
         vadBtn.addEventListener('click', toggleOpenMic);
-        const volSlider = document.getElementById('vol-slider');
-        volSlider.addEventListener('input', () => { playbackVolume = parseFloat(volSlider.value); });
+
+        // ── 設定面板（把 Console-only 的控制搬進 GUI，用 localStorage 記住）──
+        const SETTINGS_KEY = 'butler-settings';
+        const VAD_T_MIN = 0.004, VAD_T_MAX = 0.04;   // 靈敏度滑桿 ↔ VAD 門檻（反比）
+        const _sensToThreshold = (s) => VAD_T_MAX - s * (VAD_T_MAX - VAD_T_MIN);
+        const _thresholdToSens = (t) => (VAD_T_MAX - t) / (VAD_T_MAX - VAD_T_MIN);
+
+        function _loadSettings() {
+            try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; }
+        }
+        function _saveSettings(patch) {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.assign(_loadSettings(), patch)));
+        }
+        // 開 App 就套用上次的設定（鏡頭在模型載入後由 applyCamera 生效）
+        (function applySavedSettings() {
+            const s = _loadSettings();
+            if (typeof s.volume === 'number') playbackVolume = s.volume;
+            if (typeof s.vadThreshold === 'number') vadCfg.threshold = s.vadThreshold;
+            if (typeof s.bargeIn === 'boolean') vadCfg.bargeIn = s.bargeIn;
+            if (typeof s.zoom === 'number') camera.zoom = s.zoom;
+        })();
+
+        const settingsBtn = document.getElementById('settings-btn');
+        const settingsPanel = document.getElementById('settings-panel');
+        const setVol = document.getElementById('set-vol');
+        const setHandsfree = document.getElementById('set-handsfree');
+        const setVadSens = document.getElementById('set-vad-sens');
+        const setBargein = document.getElementById('set-bargein');
+        const setZoom = document.getElementById('set-zoom');
+        const setResetCam = document.getElementById('set-reset-cam');
+
+        function _refreshPanel() {
+            setVol.value = playbackVolume;
+            setHandsfree.checked = vadEnabled;
+            setVadSens.value = _thresholdToSens(vadCfg.threshold);
+            setBargein.checked = vadCfg.bargeIn;
+            setZoom.value = camera.zoom;
+        }
+
+        settingsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (settingsPanel.style.display === 'block') { settingsPanel.style.display = 'none'; }
+            else { _refreshPanel(); settingsPanel.style.display = 'block'; }
+        });
+        // 點面板外面就收起來
+        document.addEventListener('click', (e) => {
+            if (settingsPanel.style.display === 'block' && !settingsPanel.contains(e.target) && e.target !== settingsBtn) {
+                settingsPanel.style.display = 'none';
+            }
+        });
+
+        setVol.addEventListener('input', () => { playbackVolume = parseFloat(setVol.value); _saveSettings({ volume: playbackVolume }); });
+        setHandsfree.addEventListener('change', () => {
+            if (setHandsfree.checked && !vadEnabled) enableOpenMic();
+            else if (!setHandsfree.checked && vadEnabled) disableOpenMic();
+        });
+        setVadSens.addEventListener('input', () => { vadCfg.threshold = _sensToThreshold(parseFloat(setVadSens.value)); _saveSettings({ vadThreshold: vadCfg.threshold }); });
+        setBargein.addEventListener('change', () => { vadCfg.bargeIn = setBargein.checked; _saveSettings({ bargeIn: vadCfg.bargeIn }); });
+        setZoom.addEventListener('input', () => { camera.zoom = parseFloat(setZoom.value); if (live2dModel) frameModel({ zoom: camera.zoom }); _saveSettings({ zoom: camera.zoom }); });
+        setResetCam.addEventListener('click', () => { camera.zoom = 2.5; if (live2dModel) frameModel({ zoom: 2.5, x: 0.5, y: 1 }); setZoom.value = 2.5; _saveSettings({ zoom: 2.5 }); });
         inputField.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
         });

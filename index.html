@@ -7,8 +7,9 @@
         body { margin: 0; background: transparent; overflow: hidden; font-family: "Microsoft JhengHei", sans-serif; }
         canvas { display: block; width: 100vw; height: 100vh; position: absolute; z-index: 1; }
         #drag-zone { position: absolute; top: 0; left: 0; width: 100vw; height: calc(100vh - 100px); z-index: 5; cursor: move; }
-        #chat-container { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; }
-        #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 15px; border-radius: 10px; margin-bottom: 10px; width: 100%; text-align: center; font-size: 16px; display: none; text-shadow: 1px 1px 2px black; }
+        /* font-size 用 vmin → 整條聊天欄的字/內距/按鈕（都用 em）跟著視窗縮放 */
+        #chat-container { position: absolute; bottom: 2.5vmin; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; font-size: 3.2vmin; }
+        #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 0.9em; border-radius: 0.6em; margin-bottom: 0.6em; width: 100%; text-align: center; font-size: 1em; display: none; text-shadow: 1px 1px 2px black; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
         /* ── 設定面板 ── */
         #settings-btn { position: absolute; top: 8px; right: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
@@ -27,13 +28,13 @@
         #settings-panel #cloud-form input { padding: 5px; border-radius: 4px; border: none; font-size: 12px; }
         #settings-panel .set-btn { width: 100%; margin-top: 6px; padding: 6px; border: none; border-radius: 6px; background: #0984e3; color: #fff; cursor: pointer; }
         #settings-panel .set-btn:hover { background: #0b6fbf; }
-        #user-input { flex-grow: 1; padding: 10px; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
-        #send-btn { padding: 10px 20px; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 5px 5px 0; cursor: pointer; transition: background 0.2s; }
+        #user-input { flex-grow: 1; padding: 0.6em; font-size: 1em; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
+        #send-btn { padding: 0.6em 1.2em; font-size: 1em; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 0.35em 0.35em 0; cursor: pointer; transition: background 0.2s; }
         #send-btn:hover { background: #d63031; }
-        #vad-btn { padding: 10px 14px; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 16px; border-radius: 5px 0 0 5px; cursor: pointer; transition: background 0.2s; }
+        #vad-btn { padding: 0.6em 0.85em; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 1em; border-radius: 0.35em 0 0 0.35em; cursor: pointer; transition: background 0.2s; }
         #vad-btn:hover { background: #fff; }
         #vad-btn.active { background: #0984e3; color: #fff; animation: pulse 1.5s infinite; }
-        #mic-btn { padding: 10px 14px; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 16px; border-radius: 0; cursor: pointer; transition: background 0.2s; }
+        #mic-btn { padding: 0.6em 0.85em; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 1em; border-radius: 0; cursor: pointer; transition: background 0.2s; }
         #mic-btn:hover { background: #fff; }
         #mic-btn.recording { background: #d63031; color: #fff; animation: pulse 1s infinite; }
         @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }

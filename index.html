@@ -132,6 +132,27 @@
             console.log('gaze=', JSON.stringify(gaze));
         };
 
+        // 隱藏脖子上的浮水印「牌子」(Part187)。把屬於該 part 的 drawable 每幀
+        // 透明度設 0——包在 coreModel.update 之後，確保 render 前就是透明的。
+        window.hideWatermark = (partId = 'Part187') => {
+            try {
+                const cm = live2dModel && live2dModel.internalModel && live2dModel.internalModel.coreModel;
+                if (!cm || !cm.parts || !cm.drawables) { console.warn('[watermark] 拿不到 coreModel.parts/drawables'); return; }
+                const partIds = Array.from(cm.parts.ids || []);
+                const target = partIds.indexOf(partId);
+                if (target < 0) { console.warn('[watermark] 找不到 part', partId); return; }
+                const parents = cm.drawables.parentPartIndices;
+                const count = cm.drawables.count;
+                const hideIdx = [];
+                for (let i = 0; i < count; i++) if (parents[i] === target) hideIdx.push(i);
+                console.log('[watermark]', partId, '對應 drawables:', hideIdx);
+                if (!hideIdx.length) { console.warn('[watermark] 該 part 下沒有 drawable'); return; }
+                const orig = cm.update.bind(cm);
+                cm.update = function () { orig(); for (const j of hideIdx) cm.drawables.opacities[j] = 0; };
+                console.log('[watermark] 已隱藏', partId);
+            } catch (e) { console.warn('[watermark] 失敗:', e); }
+        };
+
         async function init() {
             if (!Live2DModel) return;
 
@@ -154,6 +175,9 @@
                 // 完整入鏡（fit-to-view），確保臉不會被切掉
                 applyCamera();
                 window.addEventListener('resize', applyCamera);
+
+                // 隱藏脖子上的「牌子」浮水印
+                hideWatermark();
 
                 // Ctrl+滾輪 縮放視窗（交給 main process 做 setSize）
                 window.addEventListener('wheel', (e) => {

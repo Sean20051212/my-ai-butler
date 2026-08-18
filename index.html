@@ -136,19 +136,30 @@
         // 透明度設 0——包在 coreModel.update 之後，確保 render 前就是透明的。
         window.hideWatermark = (partId = 'Part187') => {
             try {
-                const cm = live2dModel && live2dModel.internalModel && live2dModel.internalModel.coreModel;
-                if (!cm || !cm.parts || !cm.drawables) { console.warn('[watermark] 拿不到 coreModel.parts/drawables'); return; }
-                const partIds = Array.from(cm.parts.ids || []);
+                const im = live2dModel && live2dModel.internalModel;
+                let cm = im && im.coreModel;
+                // coreModel 可能是框架的 CubismModel 包裝；往下解出底層 Live2DCubismCore.Model
+                let raw = cm;
+                if (raw && !(raw.parts && raw.drawables)) {
+                    if (typeof raw.getModel === 'function') raw = raw.getModel();
+                    else if (raw._model) raw = raw._model;
+                }
+                if (!raw || !raw.parts || !raw.drawables) {
+                    console.warn('[watermark] 找不到 core model。cm keys =', cm && Object.keys(cm),
+                                 '| internalModel keys =', im && Object.keys(im));
+                    return;
+                }
+                const partIds = Array.from(raw.parts.ids || []);
                 const target = partIds.indexOf(partId);
-                if (target < 0) { console.warn('[watermark] 找不到 part', partId); return; }
-                const parents = cm.drawables.parentPartIndices;
-                const count = cm.drawables.count;
+                if (target < 0) { console.warn('[watermark] 找不到 part', partId, '前幾個:', partIds.slice(0, 8)); return; }
+                const parents = raw.drawables.parentPartIndices;
+                const count = raw.drawables.count;
                 const hideIdx = [];
                 for (let i = 0; i < count; i++) if (parents[i] === target) hideIdx.push(i);
                 console.log('[watermark]', partId, '對應 drawables:', hideIdx);
                 if (!hideIdx.length) { console.warn('[watermark] 該 part 下沒有 drawable'); return; }
-                const orig = cm.update.bind(cm);
-                cm.update = function () { orig(); for (const j of hideIdx) cm.drawables.opacities[j] = 0; };
+                const orig = raw.update.bind(raw);
+                raw.update = function () { orig(); for (const j of hideIdx) raw.drawables.opacities[j] = 0; };
                 console.log('[watermark] 已隱藏', partId);
             } catch (e) { console.warn('[watermark] 失敗:', e); }
         };

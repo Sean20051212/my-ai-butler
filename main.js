@@ -22,6 +22,7 @@ function createWindow () {
   // 每 16ms：跟著游標移動視窗（拖曳中）＋ 送游標正規化座標給 renderer 做視線追蹤。
   // （renderer 端拿不到 electron.screen，只能由 main process 取全域游標。）
   let dragging = false;
+  let locked = false;   // 鎖定：不可拖曳、不可縮放（維持在最上層、固定位置與大小）
   let dragOffset = { x: 0, y: 0 };
   let dragSize = { width: 0, height: 0 };
   const cursorTimer = setInterval(() => {
@@ -38,8 +39,20 @@ function createWindow () {
   }, 16);
   win.on('closed', () => clearInterval(cursorTimer));
 
+  // 鎖定開關（renderer 送來）
+  ipcMain.on('set-locked', (_e, v) => { locked = !!v; });
+
+  // 切換視窗形狀（長方形/正方形）：設成指定尺寸。resizable:false 需暫時解鎖才能縮小。
+  ipcMain.on('set-window-shape', (_e, size) => {
+    if (win.isDestroyed() || !size) return;
+    win.setResizable(true);
+    win.setSize(Math.round(size.width), Math.round(size.height));
+    win.setResizable(false);
+  });
+
   // 手動拖曳（取代 -webkit-app-region: drag，讓滾輪/事件全視窗可用）
   ipcMain.on('drag-start', () => {
+    if (locked) return;
     const cur = screen.getCursorScreenPoint();
     const b = win.getBounds();
     dragOffset = { x: cur.x - b.x, y: cur.y - b.y };
@@ -59,7 +72,7 @@ function createWindow () {
   ipcMain.on('resize-window', (_e, factor) => doResize(factor));
   // 備用：鍵盤 Ctrl + ↑/↓ 也能縮放（main 端攔截，不受焦點影響）
   win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !input.control) return;
+    if (locked || input.type !== 'keyDown' || !input.control) return;
     if (input.code === 'ArrowUp') { doResize(1.05); event.preventDefault(); }
     else if (input.code === 'ArrowDown') { doResize(0.95); event.preventDefault(); }
   });

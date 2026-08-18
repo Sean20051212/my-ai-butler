@@ -58,6 +58,10 @@
         <label class="set-row"><span>鏡頭遠近</span><input type="range" id="set-zoom" min="1" max="4" step="0.1"></label>
         <button id="set-reset-cam" class="set-btn">重置鏡頭</button>
 
+        <div class="set-sec">🪟 視窗</div>
+        <label class="set-row"><span>形狀</span><select id="set-shape"><option value="rect">長方形（全身）</option><option value="square">正方形（頭肩）</option></select></label>
+        <label class="set-row"><span>鎖定視窗</span><input type="checkbox" id="set-lock"></label>
+
         <div class="set-sec">🧠 大腦</div>
         <label class="set-row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">外部(聰明)</option></select></label>
         <label class="set-row"><span>外部模型</span><select id="set-cloud"></select></label>
@@ -101,6 +105,27 @@
         // 除錯時可在 DevTools Console 直接呼叫：frameModel({ zoom: 2.5, y: 0.9 })
         let fitScale = 1;
         const camera = { zoom: 2.5, x: 0.5, y: 1 };   // 日常預設：上半身特寫
+
+        // 視窗形狀：長方形(全身) / 正方形(頭肩)。切換會改視窗尺寸 + 鏡頭預設。
+        const SHAPES = {
+            rect:   { w: 500, h: 800, zoom: 2.5, y: 1.0 },
+            square: { w: 500, h: 500, zoom: 3.6, y: 1.35 },
+        };
+        let currentShape = 'rect';
+        let windowLocked = false;
+        function _ipc(channel, payload) { try { require('electron').ipcRenderer.send(channel, payload); } catch (e) {} }
+        function setShape(shape) {
+            if (!SHAPES[shape]) return;
+            currentShape = shape;
+            const sh = SHAPES[shape];
+            _ipc('set-window-shape', { width: sh.w, height: sh.h });
+            camera.y = sh.y;
+            const savedZoom = _loadSettings()['zoom_' + shape];
+            camera.zoom = (typeof savedZoom === 'number') ? savedZoom : sh.zoom;
+            if (live2dModel) applyCamera();
+            const sz = document.getElementById('set-zoom'); if (sz) sz.value = camera.zoom;
+            _saveSettings({ shape });
+        }
 
         function applyCamera() {
             if (!live2dModel) return;
@@ -192,7 +217,7 @@
 
                 // Ctrl+滾輪 縮放視窗（交給 main process 做 setSize）
                 window.addEventListener('wheel', (e) => {
-                    if (!e.ctrlKey) return;
+                    if (windowLocked || !e.ctrlKey) return;
                     e.preventDefault();
                     const factor = e.deltaY < 0 ? 1.05 : 0.95;
                     try { require('electron').ipcRenderer.send('resize-window', factor); } catch (err) {}
@@ -202,7 +227,7 @@
                 const dragZone = document.getElementById('drag-zone');
                 if (dragZone) {
                     dragZone.addEventListener('mousedown', (e) => {
-                        if (e.button !== 0) return;
+                        if (windowLocked || e.button !== 0) return;
                         try { require('electron').ipcRenderer.send('drag-start'); } catch (err) {}
                     });
                     window.addEventListener('mouseup', () => {
@@ -720,7 +745,15 @@
             if (typeof s.volume === 'number') playbackVolume = s.volume;
             if (typeof s.vadThreshold === 'number') vadCfg.threshold = s.vadThreshold;
             if (typeof s.bargeIn === 'boolean') vadCfg.bargeIn = s.bargeIn;
-            if (typeof s.zoom === 'number') camera.zoom = s.zoom;
+            if (s.shape && SHAPES[s.shape]) currentShape = s.shape;
+            windowLocked = !!s.locked;
+            const sh = SHAPES[currentShape];
+            camera.y = sh.y;
+            const z = s['zoom_' + currentShape];
+            camera.zoom = (typeof z === 'number') ? z : sh.zoom;
+            // 套用到視窗（尺寸/鎖定）；鏡頭在模型載入後由 applyCamera 生效
+            _ipc('set-window-shape', { width: sh.w, height: sh.h });
+            _ipc('set-locked', windowLocked);
         })();
 
         const settingsBtn = document.getElementById('settings-btn');
@@ -731,6 +764,8 @@
         const setBargein = document.getElementById('set-bargein');
         const setZoom = document.getElementById('set-zoom');
         const setResetCam = document.getElementById('set-reset-cam');
+        const shapeSel = document.getElementById('set-shape');
+        const lockChk = document.getElementById('set-lock');
         const setLlm = document.getElementById('set-llm');
         const setCloud = document.getElementById('set-cloud');
         const setCloudAdd = document.getElementById('set-cloud-add');
@@ -744,6 +779,8 @@
             setVadSens.value = _thresholdToSens(vadCfg.threshold);
             setBargein.checked = vadCfg.bargeIn;
             setZoom.value = camera.zoom;
+            shapeSel.value = currentShape;
+            lockChk.checked = windowLocked;
             _fetchBackendSettings().then(_applyBackendToPanel);  // 大腦/記憶走後端
         }
 
@@ -766,8 +803,15 @@
         });
         setVadSens.addEventListener('input', () => { vadCfg.threshold = _sensToThreshold(parseFloat(setVadSens.value)); _saveSettings({ vadThreshold: vadCfg.threshold }); });
         setBargein.addEventListener('change', () => { vadCfg.bargeIn = setBargein.checked; _saveSettings({ bargeIn: vadCfg.bargeIn }); });
-        setZoom.addEventListener('input', () => { camera.zoom = parseFloat(setZoom.value); if (live2dModel) frameModel({ zoom: camera.zoom }); _saveSettings({ zoom: camera.zoom }); });
-        setResetCam.addEventListener('click', () => { camera.zoom = 2.5; if (live2dModel) frameModel({ zoom: 2.5, x: 0.5, y: 1 }); setZoom.value = 2.5; _saveSettings({ zoom: 2.5 }); });
+        setZoom.addEventListener('input', () => { camera.zoom = parseFloat(setZoom.value); if (live2dModel) frameModel({ zoom: camera.zoom }); _saveSettings({ ['zoom_' + currentShape]: camera.zoom }); });
+        setResetCam.addEventListener('click', () => {
+            const sh = SHAPES[currentShape];
+            camera.zoom = sh.zoom; camera.y = sh.y;
+            if (live2dModel) frameModel({ zoom: sh.zoom, x: 0.5, y: sh.y });
+            setZoom.value = sh.zoom; _saveSettings({ ['zoom_' + currentShape]: sh.zoom });
+        });
+        shapeSel.addEventListener('change', () => setShape(shapeSel.value));
+        lockChk.addEventListener('change', () => { windowLocked = lockChk.checked; _ipc('set-locked', windowLocked); _saveSettings({ locked: windowLocked }); });
 
         // ── 大腦/記憶：走後端 /settings API 熱切換（不用重啟）──
         const SETTINGS_API = 'http://127.0.0.1:8000/settings';

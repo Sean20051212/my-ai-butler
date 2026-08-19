@@ -50,6 +50,33 @@ function createWindow () {
     win.setResizable(false);
   });
 
+  // 獨立設定視窗（實心、可調大小）。前端設定透過 main 與桌寵視窗同步；
+  // 後端設定（大腦/記憶）由設定視窗直接打 /settings API。要加新設定就在
+  // settings.html 複製一個區塊即可，架構已預留擴充。
+  let settingsWin = null;
+  function openSettings() {
+    if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.focus(); return; }
+    settingsWin = new BrowserWindow({
+      width: 380, height: 640, resizable: true, title: '設定',
+      backgroundColor: '#1e1e28', alwaysOnTop: true,
+      webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false },
+    });
+    settingsWin.setMenuBarVisibility(false);
+    settingsWin.loadFile('settings.html');
+    settingsWin.on('closed', () => { settingsWin = null; });
+  }
+  ipcMain.on('open-settings', openSettings);
+
+  // 設定視窗向桌寵視窗要目前的前端設定快照
+  ipcMain.handle('fe-get', () => new Promise((resolve) => {
+    if (win.isDestroyed()) return resolve({});
+    ipcMain.once('fe-snapshot', (_e, snap) => resolve(snap || {}));
+    win.webContents.send('fe-request-snapshot');
+    setTimeout(() => resolve({}), 1000);   // 桌寵沒回就給空，避免卡住
+  }));
+  // 設定視窗改了前端設定 → 轉給桌寵視窗套用
+  ipcMain.on('fe-set', (_e, m) => { if (!win.isDestroyed()) win.webContents.send('apply-setting', m); });
+
   // 手動拖曳（取代 -webkit-app-region: drag，讓滾輪/事件全視窗可用）
   ipcMain.on('drag-start', () => {
     if (locked) return;

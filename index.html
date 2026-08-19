@@ -11,27 +11,12 @@
         #chat-container { position: absolute; bottom: 2.5vmin; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; font-size: 3.2vmin; }
         #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 0.9em; border-radius: 0.6em; margin-bottom: 0.6em; width: 100%; text-align: center; font-size: 1em; display: none; text-shadow: 1px 1px 2px black; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        /* ── 設定面板 ── */
+        /* ── 角落按鈕（⚙️ 開設定視窗、🔓/🔒 鎖定）── */
         #settings-btn, #lock-btn { position: absolute; top: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
         #settings-btn { right: 8px; }
         #lock-btn { right: 46px; }
         #settings-btn:hover, #lock-btn:hover { background: rgba(0,0,0,0.7); }
         #lock-btn.locked { background: #0984e3; }
-        /* max-height + 捲動 → 小視窗也能滑到所有選項，不會被切掉 */
-        #settings-panel { position: absolute; top: 46px; right: 8px; z-index: 20; display: none; width: 230px; max-height: calc(100vh - 56px); overflow-y: auto; padding: 12px 14px; background: rgba(20,20,25,0.92); border-radius: 10px; color: #eee; font-size: 13px; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
-        #settings-panel .set-head { font-size: 15px; font-weight: bold; margin-bottom: 10px; }
-        #settings-panel .set-sec { margin: 12px 0 4px; color: #9ecbff; font-weight: bold; }
-        #settings-panel .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
-        #settings-panel .set-row input[type=range] { flex: 1; cursor: pointer; }
-        #settings-panel .set-row input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
-        #settings-panel .set-row select, #settings-panel .set-row input[type=text] { max-width: 120px; padding: 3px; border-radius: 4px; border: none; }
-        #settings-panel select:disabled { opacity: 0.4; cursor: not-allowed; }
-        #settings-panel .set-mini { padding: 4px 8px; border: none; border-radius: 5px; background: #444; color: #fff; cursor: pointer; font-size: 12px; }
-        #settings-panel .set-mini:hover { background: #555; }
-        #settings-panel #cloud-form { display: none; flex-direction: column; gap: 5px; margin: 6px 0; }
-        #settings-panel #cloud-form input { padding: 5px; border-radius: 4px; border: none; font-size: 12px; }
-        #settings-panel .set-btn { width: 100%; margin-top: 6px; padding: 6px; border: none; border-radius: 6px; background: #0984e3; color: #fff; cursor: pointer; }
-        #settings-panel .set-btn:hover { background: #0b6fbf; }
         #user-input { flex-grow: 1; padding: 0.6em; font-size: 1em; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
         #send-btn { padding: 0.6em 1.2em; font-size: 1em; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 0.35em 0.35em 0; cursor: pointer; transition: background 0.2s; }
         #send-btn:hover { background: #d63031; }
@@ -49,41 +34,6 @@
 
     <button id="lock-btn" title="鎖定視窗（固定位置與大小、維持最上層）">🔓</button>
     <button id="settings-btn" title="設定">⚙️</button>
-    <div id="settings-panel">
-        <div class="set-head">設定</div>
-
-        <label class="set-row"><span>🔊 音量</span><input type="range" id="set-vol" min="0" max="1" step="0.05"></label>
-
-        <div class="set-sec">🎧 語音</div>
-        <label class="set-row"><span>免持模式</span><input type="checkbox" id="set-handsfree"></label>
-        <label class="set-row"><span>靈敏度</span><input type="range" id="set-vad-sens" min="0" max="1" step="0.05"></label>
-        <label class="set-row"><span>講話中可打斷</span><input type="checkbox" id="set-bargein"></label>
-
-        <div class="set-sec">🎥 畫面</div>
-        <label class="set-row"><span>鏡頭遠近</span><input type="range" id="set-zoom" min="1" max="4" step="0.1"></label>
-        <button id="set-reset-cam" class="set-btn">重置鏡頭</button>
-
-        <div class="set-sec">🪟 視窗</div>
-        <label class="set-row"><span>形狀</span><select id="set-shape"><option value="rect">長方形（全身）</option><option value="square">正方形（頭肩）</option></select></label>
-
-        <div class="set-sec">🧠 大腦</div>
-        <label class="set-row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">外部(聰明)</option></select></label>
-        <label class="set-row"><span>外部模型</span><select id="set-cloud"></select></label>
-        <div class="set-row" style="justify-content:flex-end; gap:6px">
-            <button id="set-cloud-del" class="set-mini" title="刪除選中的外部模型">🗑</button>
-            <button id="set-cloud-add" class="set-mini">＋ 新增</button>
-        </div>
-        <div id="cloud-form">
-            <input type="text" id="cf-name" placeholder="名稱（例：deepseek）">
-            <input type="text" id="cf-url" placeholder="base_url（例：https://api.deepseek.com/v1）">
-            <input type="text" id="cf-model" placeholder="模型（例：deepseek-chat）">
-            <input type="password" id="cf-key" placeholder="API key">
-            <button id="cf-save" class="set-btn">儲存並使用</button>
-        </div>
-
-        <div class="set-sec">💾 記憶</div>
-        <label class="set-row"><span>長期記憶</span><input type="checkbox" id="set-memory"></label>
-    </div>
 
     <script src="pixi.v8.min.js"></script>
     <script src="pixi-sound.min.js"></script>
@@ -760,116 +710,59 @@
             _ipc('set-locked', windowLocked);
         })();
 
+        // ⚙️ 開獨立設定視窗；🔓/🔒 鎖定切換。所有設定項目都在 settings.html，
+        // 前端類（音量/語音/鏡頭/形狀）透過 main 的 apply-setting 套用到這裡。
         const settingsBtn = document.getElementById('settings-btn');
-        const settingsPanel = document.getElementById('settings-panel');
-        const setVol = document.getElementById('set-vol');
-        const setHandsfree = document.getElementById('set-handsfree');
-        const setVadSens = document.getElementById('set-vad-sens');
-        const setBargein = document.getElementById('set-bargein');
-        const setZoom = document.getElementById('set-zoom');
-        const setResetCam = document.getElementById('set-reset-cam');
-        const shapeSel = document.getElementById('set-shape');
         const lockBtn = document.getElementById('lock-btn');
-        const setLlm = document.getElementById('set-llm');
-        const setCloud = document.getElementById('set-cloud');
-        const setCloudAdd = document.getElementById('set-cloud-add');
-        const setCloudDel = document.getElementById('set-cloud-del');
-        const cloudForm = document.getElementById('cloud-form');
-        const setMemory = document.getElementById('set-memory');
 
-        function _refreshPanel() {
-            setVol.value = playbackVolume;
-            setHandsfree.checked = vadEnabled;
-            setVadSens.value = _thresholdToSens(vadCfg.threshold);
-            setBargein.checked = vadCfg.bargeIn;
-            setZoom.value = camera.zoom;
-            shapeSel.value = currentShape;
-            _fetchBackendSettings().then(_applyBackendToPanel);  // 大腦/記憶走後端
-        }
+        settingsBtn.addEventListener('click', (e) => { e.stopPropagation(); _ipc('open-settings'); });
 
-        settingsBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (settingsPanel.style.display === 'block') { settingsPanel.style.display = 'none'; }
-            else { _refreshPanel(); settingsPanel.style.display = 'block'; }
-        });
-        // 點面板外面就收起來
-        document.addEventListener('click', (e) => {
-            if (settingsPanel.style.display === 'block' && !settingsPanel.contains(e.target) && e.target !== settingsBtn) {
-                settingsPanel.style.display = 'none';
-            }
-        });
-
-        setVol.addEventListener('input', () => { playbackVolume = parseFloat(setVol.value); _saveSettings({ volume: playbackVolume }); });
-        setHandsfree.addEventListener('change', () => {
-            if (setHandsfree.checked && !vadEnabled) enableOpenMic();
-            else if (!setHandsfree.checked && vadEnabled) disableOpenMic();
-        });
-        setVadSens.addEventListener('input', () => { vadCfg.threshold = _sensToThreshold(parseFloat(setVadSens.value)); _saveSettings({ vadThreshold: vadCfg.threshold }); });
-        setBargein.addEventListener('change', () => { vadCfg.bargeIn = setBargein.checked; _saveSettings({ bargeIn: vadCfg.bargeIn }); });
-        setZoom.addEventListener('input', () => { camera.zoom = parseFloat(setZoom.value); if (live2dModel) frameModel({ zoom: camera.zoom }); _saveSettings({ ['zoom_' + currentShape]: camera.zoom }); });
-        setResetCam.addEventListener('click', () => {
-            const sh = SHAPES[currentShape];
-            camera.zoom = sh.zoom; camera.y = sh.y;
-            if (live2dModel) frameModel({ zoom: sh.zoom, x: 0.5, y: sh.y });
-            setZoom.value = sh.zoom; _saveSettings({ ['zoom_' + currentShape]: sh.zoom });
-        });
-        shapeSel.addEventListener('change', () => setShape(shapeSel.value));
         function _updateLockUI() { lockBtn.textContent = windowLocked ? '🔒' : '🔓'; lockBtn.classList.toggle('locked', windowLocked); }
         lockBtn.addEventListener('click', (e) => { e.stopPropagation(); windowLocked = !windowLocked; _ipc('set-locked', windowLocked); _updateLockUI(); _saveSettings({ locked: windowLocked }); });
         _updateLockUI();   // 反映載入時的鎖定狀態
 
-        // ── 大腦/記憶：走後端 /settings API 熱切換（不用重啟）──
-        const SETTINGS_API = 'http://127.0.0.1:8000/settings';
-        async function _fetchBackendSettings() {
-            try { return await (await fetch(SETTINGS_API)).json(); } catch (e) { return null; }
+        // 設定視窗要目前的前端設定快照（開窗時填入控制項）
+        function _currentFESnapshot() {
+            return {
+                volume: playbackVolume,
+                handsfree: vadEnabled,
+                vadThreshold: vadCfg.threshold,
+                bargeIn: vadCfg.bargeIn,
+                zoom: camera.zoom,
+                shape: currentShape,
+            };
         }
-        async function _postBackendSettings(patch) {
-            try {
-                const r = await fetch(SETTINGS_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
-                return await r.json();
-            } catch (e) { return null; }
+        // 設定視窗改了某項前端設定 → 套用到桌寵並記住
+        function _applyFE(key, value) {
+            switch (key) {
+                case 'volume':
+                    playbackVolume = value; _saveSettings({ volume: value }); break;
+                case 'handsfree':
+                    if (value && !vadEnabled) enableOpenMic();
+                    else if (!value && vadEnabled) disableOpenMic();
+                    break;
+                case 'vadThreshold':
+                    vadCfg.threshold = value; _saveSettings({ vadThreshold: value }); break;
+                case 'bargeIn':
+                    vadCfg.bargeIn = value; _saveSettings({ bargeIn: value }); break;
+                case 'zoom':
+                    camera.zoom = value; if (live2dModel) frameModel({ zoom: value });
+                    _saveSettings({ ['zoom_' + currentShape]: value }); break;
+                case 'shape':
+                    setShape(value); break;
+                case 'reset-cam': {
+                    const sh = SHAPES[currentShape];
+                    camera.zoom = sh.zoom; camera.y = sh.y;
+                    if (live2dModel) frameModel({ zoom: sh.zoom, x: 0.5, y: sh.y });
+                    _saveSettings({ ['zoom_' + currentShape]: sh.zoom }); break;
+                }
+            }
         }
-        const CLOUD_API = 'http://127.0.0.1:8000/cloud-providers';
-        async function _addCloudProvider(body) {
-            try { return await (await fetch(CLOUD_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json(); } catch (e) { return null; }
-        }
-        async function _deleteCloudProvider(name) {
-            try { return await (await fetch(CLOUD_API + '/' + encodeURIComponent(name), { method: 'DELETE' })).json(); } catch (e) { return null; }
-        }
-
-        function _applyBackendToPanel(s) {
-            if (!s) return;
-            setLlm.value = s.llm_provider;
-            setCloud.innerHTML = '';
-            (s.cloud_providers || []).forEach((p) => {
-                const o = document.createElement('option');
-                o.value = p.name; o.textContent = p.name + '（' + p.model + '）';
-                setCloud.appendChild(o);
-            });
-            if (s.active_cloud) setCloud.value = s.active_cloud;
-            const isLocal = (s.llm_provider !== 'cloud');   // 本地時外部下拉反灰
-            setCloud.disabled = isLocal;
-            setCloudDel.disabled = isLocal || !(s.cloud_providers || []).length;
-            setMemory.checked = !!s.memory_enabled;
-        }
-
-        setLlm.addEventListener('change', async () => { _applyBackendToPanel(await _postBackendSettings({ llm_provider: setLlm.value })); });
-        setCloud.addEventListener('change', async () => { _applyBackendToPanel(await _postBackendSettings({ active_cloud: setCloud.value })); });
-        setCloudAdd.addEventListener('click', () => { cloudForm.style.display = (cloudForm.style.display === 'flex') ? 'none' : 'flex'; });
-        setCloudDel.addEventListener('click', async () => { if (setCloud.value) _applyBackendToPanel(await _deleteCloudProvider(setCloud.value)); });
-        document.getElementById('cf-save').addEventListener('click', async () => {
-            const name = document.getElementById('cf-name').value.trim();
-            const base_url = document.getElementById('cf-url').value.trim();
-            const model = document.getElementById('cf-model').value.trim();
-            const api_key = document.getElementById('cf-key').value.trim();
-            if (!name || !base_url || !model || !api_key) { dialogBox.style.display = 'block'; dialogBox.innerText = '新增外部模型：四個欄位都要填。'; return; }
-            await _addCloudProvider({ name, base_url, model, api_key });
-            await _postBackendSettings({ llm_provider: 'cloud' });   // 加完自動切到外部並選它
-            _applyBackendToPanel(await _fetchBackendSettings());
-            cloudForm.style.display = 'none';
-            ['cf-name', 'cf-url', 'cf-model', 'cf-key'].forEach(id => document.getElementById(id).value = '');
-        });
-        setMemory.addEventListener('change', async () => { await _postBackendSettings({ memory_enabled: setMemory.checked }); });
+        try {
+            const ipcR = require('electron').ipcRenderer;
+            ipcR.on('fe-request-snapshot', () => ipcR.send('fe-snapshot', _currentFESnapshot()));
+            ipcR.on('apply-setting', (_e, m) => _applyFE(m.key, m.value));
+        } catch (e) { /* 非 Electron 環境（純瀏覽器）忽略 */ }
         inputField.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
         });

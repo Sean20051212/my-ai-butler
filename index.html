@@ -12,9 +12,13 @@
         #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 0.9em; border-radius: 0.6em; margin-bottom: 0.6em; width: 100%; text-align: center; font-size: 1em; display: none; text-shadow: 1px 1px 2px black; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
         /* ── 設定面板 ── */
-        #settings-btn { position: absolute; top: 8px; right: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
-        #settings-btn:hover { background: rgba(0,0,0,0.7); }
-        #settings-panel { position: absolute; top: 46px; right: 8px; z-index: 20; display: none; width: 230px; padding: 12px 14px; background: rgba(20,20,25,0.9); border-radius: 10px; color: #eee; font-size: 13px; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
+        #settings-btn, #lock-btn { position: absolute; top: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
+        #settings-btn { right: 8px; }
+        #lock-btn { right: 46px; }
+        #settings-btn:hover, #lock-btn:hover { background: rgba(0,0,0,0.7); }
+        #lock-btn.locked { background: #0984e3; }
+        /* max-height + 捲動 → 小視窗也能滑到所有選項，不會被切掉 */
+        #settings-panel { position: absolute; top: 46px; right: 8px; z-index: 20; display: none; width: 230px; max-height: calc(100vh - 56px); overflow-y: auto; padding: 12px 14px; background: rgba(20,20,25,0.92); border-radius: 10px; color: #eee; font-size: 13px; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
         #settings-panel .set-head { font-size: 15px; font-weight: bold; margin-bottom: 10px; }
         #settings-panel .set-sec { margin: 12px 0 4px; color: #9ecbff; font-weight: bold; }
         #settings-panel .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
@@ -43,6 +47,7 @@
 <body>
     <div id="drag-zone"></div>
 
+    <button id="lock-btn" title="鎖定視窗（固定位置與大小、維持最上層）">🔓</button>
     <button id="settings-btn" title="設定">⚙️</button>
     <div id="settings-panel">
         <div class="set-head">設定</div>
@@ -60,7 +65,6 @@
 
         <div class="set-sec">🪟 視窗</div>
         <label class="set-row"><span>形狀</span><select id="set-shape"><option value="rect">長方形（全身）</option><option value="square">正方形（頭肩）</option></select></label>
-        <label class="set-row"><span>鎖定視窗</span><input type="checkbox" id="set-lock"></label>
 
         <div class="set-sec">🧠 大腦</div>
         <label class="set-row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">外部(聰明)</option></select></label>
@@ -765,7 +769,7 @@
         const setZoom = document.getElementById('set-zoom');
         const setResetCam = document.getElementById('set-reset-cam');
         const shapeSel = document.getElementById('set-shape');
-        const lockChk = document.getElementById('set-lock');
+        const lockBtn = document.getElementById('lock-btn');
         const setLlm = document.getElementById('set-llm');
         const setCloud = document.getElementById('set-cloud');
         const setCloudAdd = document.getElementById('set-cloud-add');
@@ -780,7 +784,6 @@
             setBargein.checked = vadCfg.bargeIn;
             setZoom.value = camera.zoom;
             shapeSel.value = currentShape;
-            lockChk.checked = windowLocked;
             _fetchBackendSettings().then(_applyBackendToPanel);  // 大腦/記憶走後端
         }
 
@@ -811,7 +814,9 @@
             setZoom.value = sh.zoom; _saveSettings({ ['zoom_' + currentShape]: sh.zoom });
         });
         shapeSel.addEventListener('change', () => setShape(shapeSel.value));
-        lockChk.addEventListener('change', () => { windowLocked = lockChk.checked; _ipc('set-locked', windowLocked); _saveSettings({ locked: windowLocked }); });
+        function _updateLockUI() { lockBtn.textContent = windowLocked ? '🔒' : '🔓'; lockBtn.classList.toggle('locked', windowLocked); }
+        lockBtn.addEventListener('click', (e) => { e.stopPropagation(); windowLocked = !windowLocked; _ipc('set-locked', windowLocked); _updateLockUI(); _saveSettings({ locked: windowLocked }); });
+        _updateLockUI();   // 反映載入時的鎖定狀態
 
         // ── 大腦/記憶：走後端 /settings API 熱切換（不用重啟）──
         const SETTINGS_API = 'http://127.0.0.1:8000/settings';

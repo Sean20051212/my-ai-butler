@@ -77,4 +77,4 @@ LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字�
 ### 階段三：多模態整合
 
 - [x] 實作 HTML DOM / 無障礙樹 / VLM 多層次擷取
-- [ ] 將 LLM 串流輸出接入文字切片器，再送入 CosyVoice TTS 進行即時語音合成
+- [x] 將 LLM 串流輸出接入文字切片器，再送入 CosyVoice TTS 進行即時語音合成（`run_turn_streaming`：`chat_stream` → `_emotion_then_text` → `SentenceSegmenter` → 逐句 `TTSTaskQueue`，依序 emit `reply_chunk`/`audio`，支援 barge-in 取消）

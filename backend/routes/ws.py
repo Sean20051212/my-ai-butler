@@ -32,6 +32,7 @@ import time
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from backend.conversation import run_turn_streaming
+from backend.conversation_manager import ConversationManager
 from backend.services.stt import get_stt_provider
 
 router = APIRouter()
@@ -47,36 +48,14 @@ async def ws_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     state = ws.app.state.character
     memory = ws.app.state.memory
-    current_task: asyncio.Task | None = None
-    current_queue = None  # the in-flight turn's TTSTaskQueue, for barge-in
 
-    async def cancel_current() -> None:
-        nonlocal current_task, current_queue
-        # Cancel pending TTS synthesis first so nothing new is delivered, then
-        # cancel the turn task itself.
-        if current_queue is not None:
-            current_queue.cancel_all()
-        if current_task and not current_task.done():
-            current_task.cancel()
-            try:
-                await current_task
-            except (asyncio.CancelledError, Exception):
-                pass
-            await ws.send_json({"type": "stopped"})
-        current_task = None
-        current_queue = None
+    # The manager owns the turn lifecycle and the "whether/when to speak"
+    # decisions. run_turn_streaming is looked up on this module at call time so
+    # tests can monkeypatch it (and so the brain stays swappable).
+    async def _run_turn(text, emit, register_queue):
+        await run_turn_streaming(text, state, memory, emit, register_queue)
 
-    async def start_turn(text: str) -> None:
-        nonlocal current_task, current_queue
-        await cancel_current()  # a new message supersedes the old turn
-
-        def register_queue(queue):
-            nonlocal current_queue
-            current_queue = queue
-
-        current_task = asyncio.create_task(
-            run_turn_streaming(text, state, memory, ws.send_json, register_queue)
-        )
+    manager = ConversationManager(state, memory, ws.send_json, _run_turn)
 
     try:
         while True:
@@ -99,8 +78,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     print(f"[STT] 失敗（{time.time() - t0:.2f}s）: {exc}")
                     text = ""
                 await ws.send_json({"type": "transcript", "text": text})
-                if text:
-                    await start_turn(text)
+                await manager.handle_user_text(text)
                 continue
 
             raw = msg.get("text")
@@ -113,14 +91,11 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
             mtype = data.get("type")
             if mtype == "text":
-                text = (data.get("text") or "").strip()
-                if text:
-                    await start_turn(text)
+                await manager.handle_user_text(data.get("text") or "")
             elif mtype == "interrupt":
-                await cancel_current()
+                await manager.interrupt()
 
     except WebSocketDisconnect:
         pass
     finally:
-        if current_task and not current_task.done():
-            current_task.cancel()
+        manager.shutdown()

@@ -92,6 +92,29 @@ def _refresh_vision_in_background(state) -> None:
     asyncio.create_task(_run())
 
 
+# How many recent user turns to fold into the memory-retrieval query. Retrieving
+# on a rolling window (not the lone latest utterance) so elliptical follow-ups
+# ("那牠呢？", "所以呢") still pull the right context instead of embedding a
+# pronoun in a vacuum. Groundwork for free-form conversation — see
+# plan-freeform-conversation.md (Phase 0).
+_MEMORY_CONTEXT_TURNS = 3
+
+
+def _memory_query_text(message: str, state) -> str:
+    """Build the RAG query from the last few user turns + the current message.
+
+    The current message still dominates (it is the last, most-weighted line),
+    but recent user turns give the embedding enough context that pronouns and
+    elliptical follow-ups retrieve sensibly instead of matching a bare fragment.
+    """
+    recent_user = [
+        m["content"] for m in getattr(state, "chat_history", [])
+        if m.get("role") == "user" and m.get("content")
+    ][-_MEMORY_CONTEXT_TURNS:]
+    parts = recent_user + [message]
+    return "\n".join(p for p in parts if p and p.strip())
+
+
 async def _prepare_messages(message: str, state, memory) -> list:
     """Perceive (in background) and build the OpenAI-format message list.
 
@@ -101,7 +124,7 @@ async def _prepare_messages(message: str, state, memory) -> list:
     _refresh_vision_in_background(state)  # non-blocking; this turn uses cached vision
 
     system_prompt = get_dynamic_system_prompt(state)
-    memory_context = memory.query(message)
+    memory_context = memory.query(_memory_query_text(message, state))
     if memory_context:
         system_prompt += f"\n\n【相關記憶】\n{memory_context}"
 

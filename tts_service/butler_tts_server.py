@@ -45,7 +45,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 HOST = "0.0.0.0"
 PORT = int(os.getenv("BUTLER_TTS_PORT", "9880"))
 MODEL_DIR = "pretrained_models/CosyVoice2-0.5B-fukalos-final"
-# zero-shot 參考音檔與其對應文本（HANDOFF 指定，簡體）
+# zero-shot 參考音檔與其對應文本（docs/PROJECT-NOTES.md 第 1 章指定，簡體）
 PROMPT_TEXT = "放心，你要做的，不是让自己变成真正的神明的样子，你只要扮演人类想象中神明的样子就好了。"
 PROMPT_WAV = "./asset/fukalos_prompt.wav"
 

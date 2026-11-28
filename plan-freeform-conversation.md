@@ -40,4 +40,4 @@
 ## 相依性備忘
 - Phase 3 依賴 Phase 1 的 manager 與 idle timer。
 - Phase 0 完全獨立，先做。
-- 記憶「固化迴圈」與「影片學習」是另一條線（見 `plan-dialogue-naturalness.md` / roadmap），與本計畫共用記憶結構，動記憶時一併考量。
+- 記憶「固化迴圈」與「影片學習」是另一條線（見 `docs/PROJECT-NOTES.md` 第 4 章 / roadmap），與本計畫共用記憶結構，動記憶時一併考量。

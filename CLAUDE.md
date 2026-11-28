@@ -63,7 +63,7 @@ LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字�
 
 ### 階段一：本地 CosyVoice2 TTS 串接
 
-- [x] 微調 `CosyVoice2-0.5B-fukalos-final` 芙卡洛斯／芙寧娜聲線（詳見 `HANDOFF.md`）
+- [x] 微調 `CosyVoice2-0.5B-fukalos-final` 芙卡洛斯／芙寧娜聲線（詳見 `docs/PROJECT-NOTES.md` 第 1 章）
 - [x] WSL 常駐推論服務 `tts_service/butler_tts_server.py`（載入模型一次、`/tts` + `/health`）
 - [x] Windows 後端 `CosyVoiceTTSProvider`（繁→簡 + HTTP）串接、`start.bat` 自動啟動 WSL 服務
 - [x] 延遲優化：用 `add_zero_shot_spk` 於服務啟動時預快取 prompt 說話人（`SPK_ID="fukalos"`），合成走 `zero_shot_spk_id` 免去每次重算 prompt。單句從約 13-15s 降到約 2-5s（RTF ≈ 0.5-0.6）。註：此 fork 的 `prompt_wav` 吃「路徑」不是 tensor，`/health` 會回報 `spk_cache`。

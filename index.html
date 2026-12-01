@@ -391,7 +391,10 @@
                 return;
             }
             playing = true;
-            console.log('[audio] 播放 seq=' + next.seq);
+            let ctxState = '?';
+            try { const sc = window.PIXI && PIXI.sound && PIXI.sound.context;
+                  const c = sc && (sc.audioContext || sc._ctx); if (c) ctxState = c.state; } catch (e) {}
+            console.log('[audio] 播放 seq=' + next.seq + ' ctx=' + ctxState + ' vol=' + playbackVolume);
             playSegment(next.base64, () => {
                 console.log('[audio] 播畢 seq=' + next.seq);
                 playing = false;

@@ -19,6 +19,16 @@ function createWindow () {
   });
   win.loadFile('index.html');
 
+  // 前端 Console 同步寫進 logs/frontend.log（每次啟動覆寫），方便事後查收音/播放問題。
+  const fs = require('fs'), path = require('path');
+  const logFile = path.join(__dirname, 'logs', 'frontend.log');
+  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, ''); } catch (e) {}
+  win.webContents.on('console-message', (e, level, message) => {
+    const text = (e && typeof e.message === 'string') ? e.message : message;  // Electron 35+ 改用 event 物件
+    const t = new Date().toTimeString().slice(0, 8) + '.' + String(Date.now() % 1000).padStart(3, '0');
+    try { fs.appendFileSync(logFile, `${t} ${text}\n`); } catch (err) {}
+  });
+
   // 每 16ms：跟著游標移動視窗（拖曳中）＋ 送游標正規化座標給 renderer 做視線追蹤。
   // （renderer 端拿不到 electron.screen，只能由 main process 取全域游標。）
   let dragging = false;

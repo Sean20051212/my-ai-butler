@@ -71,3 +71,5 @@ Thumbs.db
 
 
 references/*
+# 執行時診斷 log（前端 Console 等）
+logs/

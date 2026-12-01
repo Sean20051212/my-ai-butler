@@ -237,6 +237,11 @@
         }
 
         function handleServerMessage(msg) {
+            // 診斷：每則後端訊息記一行（語音只記序號），寫進 logs/frontend.log
+            console.log('[ws] <- ' + msg.type
+                + (msg.text !== undefined ? ' ' + JSON.stringify(msg.text) : '')
+                + (msg.seq !== undefined ? ' seq=' + msg.seq : '')
+                + ' | vad=' + _vadState + ' await=' + _awaitingResponse + ' cont=' + _contCapture);
             switch (msg.type) {
                 case 'transcript': {             // 語音輸入的辨識結果
                     const cont = _utterIsCont.length ? _utterIsCont.shift() : false;
@@ -615,6 +620,15 @@
             const now = performance.now();
             if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
             const rms = _vadRms();
+            // 診斷：每 2 秒記一次這段時間的最大音量與狀態（看雜音底噪、是否被「她在講」擋住）
+            if (rms > _lvlMax) _lvlMax = rms;
+            if (now - _lvlAt >= 2000) {
+                const aud = _aiSpeaking() || now < _aiSpokeUntil;
+                console.log('[vad] level max=' + _lvlMax.toFixed(4) + ' thr=' + vadCfg.threshold.toFixed(4)
+                    + ' state=' + _vadState + ' audible=' + aud + ' await=' + _awaitingResponse
+                    + ' cont=' + _contCapture + ' q=' + audioQueue.length + ' play=' + playing);
+                _lvlMax = 0; _lvlAt = now;
+            }
             if (_vadState === 'idle') {
                 // 「她聽得到的聲音」才是自我打斷的來源。預設半雙工：她出聲期間不偵測，
                 // 避免安靜麥克風下的雜音/呼吸誤觸發、把正在播的語音切掉。想要「講話中
@@ -649,6 +663,7 @@
         // 補話（她還在想、還沒出聲時你開口）：_contCapture 期間壓住她的語音不播，
         // _utterIsCont 依送出順序記每段語音是不是補話，用來對應回來的 transcript。
         let _contCapture = false, _voicedTicks = 0;
+        let _lvlMax = 0, _lvlAt = 0;  // 診斷用音量紀錄
         const _utterIsCont = [];
         const PARTIAL_MAGIC = new TextEncoder().encode('PART');
 

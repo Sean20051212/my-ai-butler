@@ -222,7 +222,11 @@
 
         function connectWS() {
             ws = new WebSocket(WS_URL);
-            ws.onopen = () => { wsReady = true; console.log('WS 已連線'); sendFeatureConfig(); };
+            ws.onopen = () => {
+                wsReady = true; console.log('WS 已連線');
+                _utterIsCont.length = 0; _contCapture = false;  // 舊連線的待回結果不會再來
+                sendFeatureConfig();
+            };
             ws.onclose = () => { wsReady = false; setTimeout(connectWS, 1000); };
             ws.onerror = (e) => console.warn('WS 錯誤:', e);
             ws.onmessage = (ev) => {
@@ -234,7 +238,23 @@
 
         function handleServerMessage(msg) {
             switch (msg.type) {
-                case 'transcript':               // 語音輸入的辨識結果
+                case 'transcript': {             // 語音輸入的辨識結果
+                    const cont = _utterIsCont.length ? _utterIsCont.shift() : false;
+                    if (cont) {
+                        // 補話的結果：空的 = 雜音，她原本那輪不受影響，放行壓住的語音；
+                        // 有內容 = 後端會合併重答（會先送 stopped），舊語音直接清掉。
+                        _contCapture = false;
+                        if (msg.text) {
+                            inputField.value = msg.text;
+                            stopAllAudio();
+                            awaitingFirstChunk = true;
+                            dialogBox.style.display = 'block';
+                            dialogBox.innerText = '思考中...';
+                        } else {
+                            pumpAudio();
+                        }
+                        break;
+                    }
                     if (msg.text) {
                         inputField.value = msg.text;  // 讓你看到辨識到什麼
                     } else {
@@ -245,6 +265,7 @@
                         dialogBox.innerText = '（沒聽清楚，再說一次？）';
                     }
                     break;
+                }
                 case 'emotion':                  // 串流：情緒先到，立刻驅動表情
                     triggerEmotionAction(msg.emotion);
                     break;
@@ -267,8 +288,10 @@
                     sendBtn.disabled = false;
                     break;
                 case 'stopped':                  // 被打斷：清掉還沒播的語音
+                    // 不動 _awaitingResponse：合併重答時後端也會送 stopped，接著馬上開新的
+                    // 一輪；這段仍算「她在想」，你再補話要走補話流程而不是打斷。
                     stopAllAudio();
-                    _awaitingResponse = false;
+                    awaitingFirstChunk = true;
                     sendBtn.disabled = false;
                     break;
                 case 'turn_start':               // 她主動開口（沒人問她）：新的一輪
@@ -343,7 +366,8 @@
         }
 
         function pumpAudio() {
-            if (playing) return;
+            if (playing || _contCapture) return;  // 你正在補話：她的語音先壓著
+
             const next = audioQueue[0];
             if (!next || next.seq !== expectedSeq) return;  // 等缺號的那段到齊
             audioQueue.shift();
@@ -509,14 +533,25 @@
         }
 
         // 送出一段完整語音（webm blob）給後端做 STT。push-to-talk 與免持 VAD 共用。
-        async function sendUtterance(blob) {
-            if (!blob || blob.size === 0 || !wsReady) return;
+        async function sendUtterance(blob, cont = false) {
+            if (!blob || blob.size === 0 || !wsReady) {
+                if (cont) { _contCapture = false; pumpAudio(); }
+                return;
+            }
+            const buf = await blob.arrayBuffer();
+            _utterIsCont.push(cont);
+            if (cont) {
+                // 補話：不取消、不清畫面，告訴後端「其實你一段都還沒被聽到」，由後端決定合併。
+                try { ws.send(JSON.stringify({ type: 'heard', heard: _heardSegments() })); } catch (e) {}
+                ws.send(buf);
+                return;
+            }
             stopAllAudio();          // 新的一句話取代還在播的回覆
             _awaitingResponse = true;
             awaitingFirstChunk = true;
             dialogBox.style.display = 'block';
             dialogBox.innerText = '辨識中...';
-            ws.send(await blob.arrayBuffer());  // binary frame = 一段完整語音
+            ws.send(buf);  // binary frame = 一段完整語音
         }
 
         // ── 免持模式（開放麥克風 + 能量門檻 VAD）────────────────────────
@@ -544,7 +579,7 @@
         // backchannel / liveCaption：附和聲、即時字幕（預設關，附和聲需戴耳機）。
         const vadCfg = { threshold: 0.006, hits: 2, misses: 14, graceMs: 400, prerollMs: 300,
                          bargeIn: false, bargeThreshold: 0.03, bargeHits: 5,
-                         contHits: 4, pauseMisses: 9,
+                         contHits: 4, contMinTicks: 8, pauseMisses: 9,
                          backchannel: false, liveCaption: false, partialMs: 1200 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
@@ -586,15 +621,15 @@
                 // 插話打斷」可開 bargeIn，屆時用較高門檻避免誤打斷。
                 const audible = _aiSpeaking() || now < _aiSpokeUntil;
                 if (audible && !vadCfg.bargeIn) { _vadHit = 0; return; }
-                // 她還在想（已送出、尚未出聲）時你又開口 = 補話：照常收音，後端會把
-                // 兩段合併成同一句再回答。門檻同一般，但要多幾幀避免話尾/雜音。
+                // 她還在想（已送出、尚未出聲）時你又開口 = 補話：照常收音，但不取消她
+                // 那一輪（見 _onSpeechStart）；辨識有內容後端才合併重答，雜音不影響。
                 const thr = audible ? vadCfg.bargeThreshold : vadCfg.threshold;
                 const need = audible ? vadCfg.bargeHits
                            : (_awaitingResponse ? vadCfg.contHits : vadCfg.hits);
                 if (rms >= thr) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
                 else _vadHit = 0;
             } else { // speaking
-                if (rms >= vadCfg.threshold) { _vadMiss = 0; _pauseSent = false; }
+                if (rms >= vadCfg.threshold) { _vadMiss = 0; _pauseSent = false; _voicedTicks++; }
                 else {
                     ++_vadMiss;
                     // 句中停頓：講了一陣子、停一下但還沒講完 → 讓後端決定要不要附和
@@ -611,6 +646,10 @@
         // 即時字幕：講話中每隔 partialMs 把「目前為止」的錄音送去辨識（前綴 PART，
         // 後端忙時會自動略過，不會拖慢最後那次正式辨識）。超過 20 秒就不再送。
         let _speechStartAt = 0, _pauseSent = false, _partialTimer = null;
+        // 補話（她還在想、還沒出聲時你開口）：_contCapture 期間壓住她的語音不播，
+        // _utterIsCont 依送出順序記每段語音是不是補話，用來對應回來的 transcript。
+        let _contCapture = false, _voicedTicks = 0;
+        const _utterIsCont = [];
         const PARTIAL_MAGIC = new TextEncoder().encode('PART');
 
         async function _sendPartial() {
@@ -638,10 +677,18 @@
 
         function _onSpeechStart() {
             _vadState = 'speaking';
-            console.log('[vad] 開始說話 → 打斷');
-            sendInterrupt();                                  // 取消後端該輪（附上聽到第幾段）
-            stopAllAudio();                                   // 打斷 AI 播放
-            _awaitingResponse = false;                        // 新的一句，解除上一輪等待
+            _voicedTicks = vadCfg.hits;
+            if (_awaitingResponse && _heardSegments() === 0) {
+                // 她還在想、還沒出聲：當補話。不取消後端那一輪（雜音不能把回答殺掉），
+                // 只先壓住她的語音，等辨識結果再說。
+                _contCapture = true;
+                console.log('[vad] 開始說話（補話）');
+            } else {
+                console.log('[vad] 開始說話 → 打斷');
+                sendInterrupt();                              // 取消後端該輪（附上聽到第幾段）
+                stopAllAudio();                               // 打斷 AI 播放
+                _awaitingResponse = false;                    // 新的一句，解除上一輪等待
+            }
             capturedPcm = pcmRing;                            // 種入預錄（偵測前的一小段）
             pcmRing = []; pcmRingLen = 0;
             capturing = true;
@@ -656,7 +703,16 @@
             _stopPartials();
             capturing = false;
             const pcm = capturedPcm; capturedPcm = [];
-            if (pcm.length && vadCtx) sendUtterance(_encodeWav(pcm, vadCtx.sampleRate));
+            const cont = _contCapture;
+            if (cont && _voicedTicks < vadCfg.contMinTicks) {
+                // 補話太短（約 <250ms 有聲）多半是雜音，不送辨識，她照常講。
+                console.log('[vad] 補話太短，當雜音略過');
+                _contCapture = false;
+                pumpAudio();
+                return;
+            }
+            if (pcm.length && vadCtx) sendUtterance(_encodeWav(pcm, vadCtx.sampleRate), cont);
+            else if (cont) { _contCapture = false; pumpAudio(); }
         }
 
         async function enableOpenMic() {

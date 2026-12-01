@@ -151,6 +151,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
             elif mtype == "interrupt":
                 heard = data.get("heard")
                 await manager.interrupt(heard if isinstance(heard, int) and heard >= 0 else None)
+            elif mtype == "heard":
+                heard = data.get("heard")
+                if isinstance(heard, int) and heard >= 0:
+                    manager.note_heard(heard)
             elif mtype == "user_pause":
                 speech_ms = data.get("speech_ms")
                 if isinstance(speech_ms, (int, float)):

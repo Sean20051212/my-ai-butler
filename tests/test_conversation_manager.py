@@ -137,6 +137,51 @@ async def test_follow_up_before_she_speaks_is_merged():
 
 
 @pytest.mark.asyncio
+async def test_noise_continuation_leaves_her_reply_alone():
+    # Regression: speech that starts while she is still thinking must not
+    # cancel her turn; if it transcribes to nothing, the reply carries on.
+    q1 = _Queue()
+    started = []
+
+    async def turn(text, emit, register_queue):
+        started.append(text)
+        register_queue(q1)
+        await asyncio.sleep(5)
+
+    mgr, emitted = _make(turn)
+    await mgr.handle_user_text("你今天好嗎")
+    await asyncio.sleep(0)
+    mgr.note_heard(0)
+    await mgr.handle_user_text("")  # noise
+    assert q1.cancelled is False and mgr.busy
+    assert started == ["你今天好嗎"]
+    assert not any(m["type"] == "stopped" for m in emitted)
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_continuation_merges_when_audio_was_held_back_unheard():
+    started = []
+
+    async def turn(text, emit, register_queue):
+        started.append(text)
+        await emit({"type": "reply_chunk", "text": "第一句。"})
+        await emit({"type": "audio", "seq": 0, "base64": "QQ=="})  # sent, not played
+        await asyncio.sleep(5)
+
+    state = _State()
+    mgr, _ = _make(turn, state=state)
+    await mgr.handle_user_text("我今天去買東西")
+    await _settle()
+    mgr.note_heard(0)  # frontend held the audio back while the user kept talking
+    await mgr.handle_user_text("結果錢包忘了帶")
+    await _settle()
+    assert started == ["我今天去買東西", "我今天去買東西，結果錢包忘了帶"]
+    assert state.history == []  # nothing recorded as "interrupted"
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_voice_hold_then_continuation_merges():
     started = []
 

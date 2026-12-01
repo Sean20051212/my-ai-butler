@@ -124,6 +124,9 @@ class ConversationManager:
         self._held: dict | None = None         # Phase 2: text awaiting continuation
         self._interrupted: dict | None = None  # Phase 4: a turn the user talked over
         self._followup_task: asyncio.Task | None = None
+        # Segments the frontend had actually played when the next utterance
+        # started (it holds audio back while you add to what you said).
+        self._client_heard: int | None = None
 
         self._last_activity = self._clock()
         self._user_speaking_since: float | None = None
@@ -168,13 +171,16 @@ class ConversationManager:
         self._last_activity = now
         self._user_speaking_since = None
         self._last_partial = ""
+        client_heard, self._client_heard = self._client_heard, None
         if text:
             self._unanswered = 0
 
         # 1) A turn is still running.
         if self.busy:
             turn = self._turn
-            unspoken = turn.audio_n == 0
+            # Audio may already be sent but held back by the frontend while the
+            # user was still talking; what counts is what they actually heard.
+            unspoken = turn.audio_n == 0 or client_heard == 0
             if turn.kind == "user" and unspoken and now - turn.started_at <= MERGE_WINDOW:
                 if not text:
                     return  # an empty continuation changes nothing
@@ -184,7 +190,7 @@ class ConversationManager:
                 return
             if is_filler(text) and not unspoken:
                 return  # a typed "嗯" while she talks: let her carry on
-            await self._interrupt_turn(heard=None)
+            await self._interrupt_turn(heard=client_heard)
 
         # 2) A held utterance is waiting for its continuation (Phase 2).
         if self._held is not None:
@@ -233,6 +239,15 @@ class ConversationManager:
             }
             self._arm_followup()
         # A proactive opener nobody heard is simply dropped.
+
+    def note_heard(self, heard: int) -> None:
+        """The frontend's playback position for the utterance that follows.
+
+        Sent right before a continuation (speech that started while she was
+        still thinking). Unlike ``interrupt`` it cancels nothing: noise that
+        transcribes to nothing must not throw her reply away.
+        """
+        self._client_heard = heard
 
     def note_partial(self, text: str) -> None:
         """Latest incremental transcript of the utterance in progress."""

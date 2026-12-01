@@ -222,7 +222,7 @@
 
         function connectWS() {
             ws = new WebSocket(WS_URL);
-            ws.onopen = () => { wsReady = true; console.log('WS 已連線'); };
+            ws.onopen = () => { wsReady = true; console.log('WS 已連線'); sendFeatureConfig(); };
             ws.onclose = () => { wsReady = false; setTimeout(connectWS, 1000); };
             ws.onerror = (e) => console.warn('WS 錯誤:', e);
             ws.onmessage = (ev) => {
@@ -271,7 +271,45 @@
                     _awaitingResponse = false;
                     sendBtn.disabled = false;
                     break;
+                case 'turn_start':               // 她主動開口（沒人問她）：新的一輪
+                    if (_vadState === 'speaking' || recording) break;  // 你正在講，前端不切畫面
+                    awaitingFirstChunk = true;
+                    dialogBox.style.display = 'block';
+                    dialogBox.innerText = '……';
+                    break;
+                case 'partial_transcript':       // 即時字幕：你還在講，先顯示聽到的
+                    if (capturing && msg.text) {
+                        dialogBox.style.display = 'block';
+                        dialogBox.innerText = '🎙 ' + msg.text;
+                    }
+                    break;
+                case 'backchannel':              // 附和聲：你還在講才播，講完了就丟掉
+                    if (_vadState === 'speaking' && msg.base64) playBackchannel(msg.base64);
+                    break;
             }
+        }
+
+        // 你已經「開始聽到」她回覆的第幾段（含正在播的那段）。打斷時告訴後端，
+        // 後端據此判斷：0 段 = 她還沒出聲（合併你的補充）；>0 = 你插她的話。
+        // 必須在 stopAllAudio() 之前算，因為它會把序號歸零。
+        function _heardSegments() { return expectedSeq + (playing ? 1 : 0); }
+
+        function sendInterrupt() {
+            const heard = _heardSegments();
+            try { ws.send(JSON.stringify({ type: 'interrupt', heard })); } catch (e) {}
+        }
+
+        // 附和聲不走語音佇列（不佔 seq、不影響回覆播放），直接用引擎播放並對嘴。
+        function playBackchannel(base64Wav) {
+            if (!live2dModel || typeof live2dModel.speak !== 'function') return;
+            try {
+                const binary = atob(base64Wav);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+                live2dModel.speak(url, { volume: playbackVolume });
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+            } catch (e) { console.warn('附和聲播放失敗:', e); }
         }
 
         // ── 語音播放佇列：嚴格依 seq 順序播放 ──────────────────────────
@@ -434,8 +472,8 @@
             }
             resumeAudioContext();  // 趁點擊手勢順便解鎖播放用的音訊環境
             // 一開口就打斷她：停掉正在播的語音，並取消後端還在跑的那一輪。
+            sendInterrupt();       // 先算「聽到第幾段」再停播放
             stopAllAudio();
-            try { ws.send(JSON.stringify({ type: 'interrupt' })); } catch (e) {}
             try {
                 mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             } catch (e) {
@@ -499,8 +537,15 @@
 
         // 可在 Console 即時調。prerollMs：句首往前多含多少毫秒；bargeHits：AI 回覆中
         // 要連續幾幀才算「刻意插話打斷」（比一般 hits 高，避免雜音誤打斷）。
-        const vadCfg = { threshold: 0.006, hits: 2, misses: 18, graceMs: 400, prerollMs: 300,
-                         bargeIn: false, bargeThreshold: 0.03, bargeHits: 5 };
+        // misses：連續幾幀（每幀 32ms）低於門檻算「講完」。自由對話 Phase 2 起有「補話
+        // 合併」兜底，所以縮短到 14（約 450ms），自然停頓更快送出。
+        // contHits：她還在想、還沒出聲時你又開口（補話）所需的連續幀數，比 hits 略高防雜音。
+        // pauseMisses：講話中停頓多久算「句中停頓」（可插附和聲），須小於 misses。
+        // backchannel / liveCaption：附和聲、即時字幕（預設關，附和聲需戴耳機）。
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 14, graceMs: 400, prerollMs: 300,
+                         bargeIn: false, bargeThreshold: 0.03, bargeHits: 5,
+                         contHits: 4, pauseMisses: 9,
+                         backchannel: false, liveCaption: false, partialMs: 1200 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
 
         function _aiSpeaking() { return playing || audioQueue.length > 0; }
@@ -536,36 +581,79 @@
             if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
             const rms = _vadRms();
             if (_vadState === 'idle') {
-                const inResponse = _awaitingResponse || _aiSpeaking() || now < _aiSpokeUntil;
-                // 預設半雙工：AI 回覆期間不偵測，避免安靜麥克風下的雜音/呼吸誤觸發、
-                // 把正在播的語音切掉（這正是「有回覆卻沒聲音」的原因）。想要「講話中
-                // 插話打斷」可 vadTune({ bargeIn: true })，屆時用較高門檻避免誤打斷。
-                if (inResponse && !vadCfg.bargeIn) { _vadHit = 0; return; }
-                const thr = inResponse ? vadCfg.bargeThreshold : vadCfg.threshold;
-                const need = inResponse ? vadCfg.bargeHits : vadCfg.hits;
+                // 「她聽得到的聲音」才是自我打斷的來源。預設半雙工：她出聲期間不偵測，
+                // 避免安靜麥克風下的雜音/呼吸誤觸發、把正在播的語音切掉。想要「講話中
+                // 插話打斷」可開 bargeIn，屆時用較高門檻避免誤打斷。
+                const audible = _aiSpeaking() || now < _aiSpokeUntil;
+                if (audible && !vadCfg.bargeIn) { _vadHit = 0; return; }
+                // 她還在想（已送出、尚未出聲）時你又開口 = 補話：照常收音，後端會把
+                // 兩段合併成同一句再回答。門檻同一般，但要多幾幀避免話尾/雜音。
+                const thr = audible ? vadCfg.bargeThreshold : vadCfg.threshold;
+                const need = audible ? vadCfg.bargeHits
+                           : (_awaitingResponse ? vadCfg.contHits : vadCfg.hits);
                 if (rms >= thr) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
                 else _vadHit = 0;
             } else { // speaking
-                if (rms >= vadCfg.threshold) _vadMiss = 0;
-                else if (++_vadMiss >= vadCfg.misses) { _vadMiss = 0; _onSpeechEnd(); }
+                if (rms >= vadCfg.threshold) { _vadMiss = 0; _pauseSent = false; }
+                else {
+                    ++_vadMiss;
+                    // 句中停頓：講了一陣子、停一下但還沒講完 → 讓後端決定要不要附和
+                    if (vadCfg.backchannel && !_pauseSent && _vadMiss === vadCfg.pauseMisses) {
+                        _pauseSent = true;
+                        const speech_ms = Math.round(now - _speechStartAt);
+                        try { ws.send(JSON.stringify({ type: 'user_pause', speech_ms })); } catch (e) {}
+                    }
+                    if (_vadMiss >= vadCfg.misses) { _vadMiss = 0; _onSpeechEnd(); }
+                }
             }
+        }
+
+        // 即時字幕：講話中每隔 partialMs 把「目前為止」的錄音送去辨識（前綴 PART，
+        // 後端忙時會自動略過，不會拖慢最後那次正式辨識）。超過 20 秒就不再送。
+        let _speechStartAt = 0, _pauseSent = false, _partialTimer = null;
+        const PARTIAL_MAGIC = new TextEncoder().encode('PART');
+
+        async function _sendPartial() {
+            if (!capturing || !vadCtx || !wsReady) return;
+            let n = 0; for (const c of capturedPcm) n += c.length;
+            if (n === 0 || n > vadCtx.sampleRate * 20) return;
+            const wav = await _encodeWav(capturedPcm.slice(), vadCtx.sampleRate).arrayBuffer();
+            const frame = new Uint8Array(PARTIAL_MAGIC.length + wav.byteLength);
+            frame.set(PARTIAL_MAGIC, 0);
+            frame.set(new Uint8Array(wav), PARTIAL_MAGIC.length);
+            try { ws.send(frame.buffer); } catch (e) {}
+        }
+
+        function _startPartials() {
+            _stopPartials();
+            if (vadCfg.liveCaption) _partialTimer = setInterval(_sendPartial, vadCfg.partialMs);
+        }
+        function _stopPartials() { if (_partialTimer) { clearInterval(_partialTimer); _partialTimer = null; } }
+
+        // 告訴後端前端開了哪些功能（開了附和聲就讓後端先把那幾句合成好）
+        function sendFeatureConfig() {
+            if (!wsReady) return;
+            try { ws.send(JSON.stringify({ type: 'config', backchannel: !!vadCfg.backchannel })); } catch (e) {}
         }
 
         function _onSpeechStart() {
             _vadState = 'speaking';
             console.log('[vad] 開始說話 → 打斷');
+            sendInterrupt();                                  // 取消後端該輪（附上聽到第幾段）
             stopAllAudio();                                   // 打斷 AI 播放
             _awaitingResponse = false;                        // 新的一句，解除上一輪等待
-            try { ws.send(JSON.stringify({ type: 'interrupt' })); } catch (e) {}  // 取消後端該輪
             capturedPcm = pcmRing;                            // 種入預錄（偵測前的一小段）
             pcmRing = []; pcmRingLen = 0;
             capturing = true;
+            _speechStartAt = performance.now(); _pauseSent = false;
+            _startPartials();
         }
 
         function _onSpeechEnd() {
             _vadState = 'idle';
-            _awaitingResponse = true;  // 生成期間先不自動打斷，別讓話尾/雜音取消這輪
+            _awaitingResponse = true;  // 生成期間仍可補話（contHits），後端會合併
             console.log('[vad] 說完 → 送出');
+            _stopPartials();
             capturing = false;
             const pcm = capturedPcm; capturedPcm = [];
             if (pcm.length && vadCtx) sendUtterance(_encodeWav(pcm, vadCtx.sampleRate));
@@ -624,6 +712,7 @@
         function disableOpenMic() {
             vadEnabled = false;
             if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
+            _stopPartials();
             capturing = false; capturedPcm = []; pcmRing = []; pcmRingLen = 0;
             if (vadProc) { try { vadProc.disconnect(); vadProc.onaudioprocess = null; } catch (e) {} vadProc = null; }
             if (vadSink) { try { vadSink.disconnect(); } catch (e) {} vadSink = null; }
@@ -699,6 +788,8 @@
             if (typeof s.volume === 'number') playbackVolume = s.volume;
             if (typeof s.vadThreshold === 'number') vadCfg.threshold = s.vadThreshold;
             if (typeof s.bargeIn === 'boolean') vadCfg.bargeIn = s.bargeIn;
+            if (typeof s.backchannel === 'boolean') vadCfg.backchannel = s.backchannel;
+            if (typeof s.liveCaption === 'boolean') vadCfg.liveCaption = s.liveCaption;
             if (s.shape && SHAPES[s.shape]) currentShape = s.shape;
             windowLocked = !!s.locked;
             const sh = SHAPES[currentShape];
@@ -728,6 +819,8 @@
                 handsfree: vadEnabled,
                 vadThreshold: vadCfg.threshold,
                 bargeIn: vadCfg.bargeIn,
+                backchannel: vadCfg.backchannel,
+                liveCaption: vadCfg.liveCaption,
                 zoom: camera.zoom,
                 shape: currentShape,
             };
@@ -745,6 +838,12 @@
                     vadCfg.threshold = value; _saveSettings({ vadThreshold: value }); break;
                 case 'bargeIn':
                     vadCfg.bargeIn = value; _saveSettings({ bargeIn: value }); break;
+                case 'backchannel':
+                    vadCfg.backchannel = value; _saveSettings({ backchannel: value }); sendFeatureConfig(); break;
+                case 'liveCaption':
+                    vadCfg.liveCaption = value; _saveSettings({ liveCaption: value });
+                    if (!value) _stopPartials();
+                    break;
                 case 'zoom':
                     camera.zoom = value; if (live2dModel) frameModel({ zoom: value });
                     _saveSettings({ ['zoom_' + currentShape]: value }); break;

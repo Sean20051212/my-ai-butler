@@ -43,6 +43,13 @@
     </div>
 
     <div class="sec">
+        <div class="sec-title">💬 對話</div>
+        <div class="row"><span>主動找你聊天</span><input type="checkbox" id="set-proactive"></div>
+        <div class="row" title="你講話停頓時她會「嗯嗯、然後呢」。用喇叭會被麥克風收進去，建議戴耳機"><span>附和聲（需戴耳機）</span><input type="checkbox" id="set-backchannel"></div>
+        <div class="row" title="邊講邊顯示辨識到的字，會多用一些 CPU/GPU"><span>即時字幕</span><input type="checkbox" id="set-livecaption"></div>
+    </div>
+
+    <div class="sec">
         <div class="sec-title">🎥 畫面</div>
         <div class="row"><span>鏡頭遠近</span><input type="range" id="set-zoom" min="1" max="4" step="0.1"></div>
         <button id="set-reset-cam" style="width:100%">重置鏡頭</button>
@@ -94,6 +101,8 @@
         $('set-handsfree').addEventListener('change', (e) => feSet('handsfree', e.target.checked));
         $('set-vad-sens').addEventListener('input', (e) => feSet('vadThreshold', sensToThreshold(parseFloat(e.target.value))));
         $('set-bargein').addEventListener('change', (e) => feSet('bargeIn', e.target.checked));
+        $('set-backchannel').addEventListener('change', (e) => feSet('backchannel', e.target.checked));
+        $('set-livecaption').addEventListener('change', (e) => feSet('liveCaption', e.target.checked));
         $('set-zoom').addEventListener('input', (e) => feSet('zoom', parseFloat(e.target.value)));
         $('set-reset-cam').addEventListener('click', () => { feSet('reset-cam', true); setTimeout(loadFrontend, 100); });
         $('set-shape').addEventListener('change', (e) => feSet('shape', e.target.value));
@@ -104,6 +113,8 @@
             $('set-handsfree').checked = !!s.handsfree;
             if (typeof s.vadThreshold === 'number') $('set-vad-sens').value = thresholdToSens(s.vadThreshold);
             $('set-bargein').checked = !!s.bargeIn;
+            $('set-backchannel').checked = !!s.backchannel;
+            $('set-livecaption').checked = !!s.liveCaption;
             if (typeof s.zoom === 'number') $('set-zoom').value = s.zoom;
             if (s.shape) $('set-shape').value = s.shape;
         }
@@ -129,6 +140,7 @@
             cloud.disabled = isLocal;
             $('set-cloud-del').disabled = isLocal || !(s.cloud_providers || []).length;
             $('set-memory').checked = !!s.memory_enabled;
+            $('set-proactive').checked = s.proactive_enabled !== false;
         }
 
         $('set-llm').addEventListener('change', async () => applyBackend(await _post({ llm_provider: $('set-llm').value })));
@@ -146,6 +158,7 @@
             ['cf-name', 'cf-url', 'cf-model', 'cf-key'].forEach(id => $(id).value = '');
         });
         $('set-memory').addEventListener('change', () => _post({ memory_enabled: $('set-memory').checked }));
+        $('set-proactive').addEventListener('change', () => _post({ proactive_enabled: $('set-proactive').checked }));
 
         // 開窗時載入現況
         loadFrontend();

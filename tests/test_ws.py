@@ -110,3 +110,33 @@ def test_ws_interrupt_stops_turn(client, monkeypatch):
         stopped = ws.receive_json()
         assert stopped["type"] == "stopped"
         assert cancelled["value"] is True  # the TTS queue was cancelled too
+
+
+def test_ws_partial_audio_emits_partial_transcript(client, monkeypatch):
+    seen = []
+
+    def fake_transcribe(audio):
+        seen.append(audio)
+        return "我今天"
+
+    monkeypatch.setattr(ws_mod.stt_provider, "transcribe", fake_transcribe)
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_bytes(ws_mod.PARTIAL_MAGIC + b"WAVSOFAR")
+        msg = ws.receive_json()
+        assert msg == {"type": "partial_transcript", "text": "我今天"}
+        assert seen == [b"WAVSOFAR"]  # the magic prefix is stripped
+
+
+def test_ws_user_pause_sends_backchannel(client, monkeypatch):
+    import backend.conversation_manager as cm
+
+    monkeypatch.setattr(ws_mod, "backchannel_audio", lambda text: b"WAV")
+    monkeypatch.setattr(cm, "BACKCHANNEL_PROBABILITY", 1.0)
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "user_pause", "speech_ms": 6000})
+        msg = ws.receive_json()
+        assert msg["type"] == "backchannel"
+        assert msg["text"] in cm.BACKCHANNELS
+        assert msg["base64"] == "V0FW"

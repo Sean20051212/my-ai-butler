@@ -2,7 +2,8 @@
 
 GET    /settings              → current settings (API keys masked)
 POST   /settings              → apply a partial update (llm mode / model /
-                                selected external model / memory); rebuilds the
+                                selected external model / memory /
+                                proactive talk); rebuilds the
                                 LLM provider on any brain-related change (hot).
 POST   /cloud-providers       → add (or replace) an external model + key, select it
 DELETE /cloud-providers/{name}→ remove one
@@ -22,6 +23,7 @@ class SettingsPatch(BaseModel):
     chat_model: str | None = None         # local model
     active_cloud: str | None = None       # selected external model name
     memory_enabled: bool | None = None
+    proactive_enabled: bool | None = None  # she may start a topic when idle
 
 
 class CloudProviderIn(BaseModel):

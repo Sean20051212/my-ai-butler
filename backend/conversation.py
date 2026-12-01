@@ -222,7 +222,7 @@ async def _emotion_then_text(token_stream, on_emotion):
             yield rest
 
 
-async def run_turn_streaming(message, state, memory, emit, register_queue=None):
+async def run_turn_streaming(message, state, memory, emit, register_queue=None, proactive=False):
     """Stream one turn: emotion first, then sentence-by-sentence text + audio.
 
     *emit* is an async ``dict -> None`` sink (the WebSocket's ``send_json``).
@@ -231,6 +231,10 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
 
     *register_queue*, if given, is called with the TTSTaskQueue so the caller
     can ``cancel_all()`` it on barge-in.
+
+    *proactive* marks a turn she starts on her own (the "message" is a stand-in
+    for silence); it still enters the short-term history but is not written to
+    long-term memory, since the user said nothing worth remembering.
     """
     turn_start = time.time()
     try:
@@ -288,7 +292,8 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
             await emit({"type": "reply_chunk", "text": full_reply})
 
         state.add_to_history(message, full_reply)
-        memory.write_memory(message, full_reply, state.current_mood, state)
+        if not proactive:
+            memory.write_memory(message, full_reply, state.current_mood, state)
         await emit({"type": "turn_end"})
 
     except asyncio.CancelledError:
@@ -297,3 +302,40 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None):
         print(f"Streaming turn error: {exc}")
         await emit({"type": "reply_chunk", "text": "嗚...我的大腦好像有點當機了..."})
         await emit({"type": "turn_end"})
+
+
+async def speak_sentences(sentences, emit, register_queue=None):
+    """Voice ready-made sentences without the LLM (resuming after a talk-over).
+
+    Same wire contract as a streaming turn: ``reply_chunk`` per sentence,
+    ``audio`` per sentence in order, then ``turn_end``.
+    """
+    try:
+        async def on_audio_ready(seq, audio):
+            await emit({
+                "type": "audio",
+                "seq": seq,
+                "base64": base64.b64encode(audio).decode("utf-8") if audio else None,
+            })
+
+        tts_queue = TTSTaskQueue(tts_cache.get_audio, on_audio_ready)
+        if register_queue is not None:
+            register_queue(tts_queue)
+        for sentence in sentences:
+            text = (sentence or "").strip()
+            if not text:
+                continue
+            await emit({"type": "reply_chunk", "text": text})
+            tts_queue.submit(text)
+        await tts_queue.wait_all()
+        await emit({"type": "turn_end"})
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        print(f"Resume speech error: {exc}")
+        await emit({"type": "turn_end"})
+
+
+def backchannel_audio(text: str):
+    """WAV bytes for a short listener cue (cached after the first synth)."""
+    return tts_cache.get_audio(text)

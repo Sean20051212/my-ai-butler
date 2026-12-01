@@ -300,6 +300,9 @@
                     sendBtn.disabled = false;
                     break;
                 case 'turn_start':               // 她主動開口（沒人問她）：新的一輪
+                    // 新的一輪語音從 seq 0 開始：一定要把播放佇列歸零，否則 expectedSeq 還停在
+                    // 上一輪的段數，seq 0 永遠卡在佇列裡不播，而且佇列非空會讓 VAD 以為她在講、停止收音。
+                    stopAllAudio();
                     if (_vadState === 'speaking' || recording) break;  // 你正在講，前端不切畫面
                     awaitingFirstChunk = true;
                     dialogBox.style.display = 'block';
@@ -374,6 +377,12 @@
             if (playing || _contCapture) return;  // 你正在補話：她的語音先壓著
 
             const next = audioQueue[0];
+            // 同一輪的序號只會往上；比 expectedSeq 小一定是新的一輪沒歸零，從頭播，
+            // 避免卡死（卡住的佇列會讓 VAD 一直以為她在講而停止收音）。
+            if (next && next.seq < expectedSeq) {
+                console.warn('[audio] seq ' + next.seq + ' < expected ' + expectedSeq + '，視為新的一輪');
+                expectedSeq = next.seq;
+            }
             if (!next || next.seq !== expectedSeq) return;  // 等缺號的那段到齊
             audioQueue.shift();
             if (!next.base64) {          // 靜音段：不播放，但仍要推進序號，否則後面卡住

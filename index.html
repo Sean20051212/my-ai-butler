@@ -595,7 +595,7 @@
         // pauseMisses：講話中停頓多久算「句中停頓」（可插附和聲），須小於 misses。
         // backchannel / liveCaption：附和聲、即時字幕（預設關，附和聲需戴耳機）。
         const vadCfg = { threshold: 0.006, hits: 2, misses: 14, graceMs: 400, prerollMs: 300,
-                         bargeIn: false, bargeThreshold: 0.03, bargeHits: 5,
+                         bargeIn: false, bargeHits: 5,
                          contHits: 4, contMinTicks: 8, pauseMisses: 9,
                          backchannel: false, liveCaption: false, partialMs: 1200 };
         window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
@@ -644,12 +644,15 @@
             if (_vadState === 'idle') {
                 // 「她聽得到的聲音」才是自我打斷的來源。預設半雙工：她出聲期間不偵測，
                 // 避免安靜麥克風下的雜音/呼吸誤觸發、把正在播的語音切掉。想要「講話中
-                // 插話打斷」可開 bargeIn，屆時用較高門檻避免誤打斷。
+                // 插話打斷」可開 bargeIn（需戴耳機），屆時要連續 bargeHits 幀才算插話。
                 const audible = _aiSpeaking() || now < _aiSpokeUntil;
                 if (audible && !vadCfg.bargeIn) { _vadHit = 0; return; }
                 // 她還在想（已送出、尚未出聲）時你又開口 = 補話：照常收音，但不取消她
                 // 那一輪（見 _onSpeechStart）；辨識有內容後端才合併重答，雜音不影響。
-                const thr = audible ? vadCfg.bargeThreshold : vadCfg.threshold;
+                // 插話和平常用同一個音量門檻（跟著靈敏度滑桿）。原本插話另設 0.03（約 5 倍），
+                // 是怕喇叭外放被麥克風收到而自我打斷；實測用耳機時麥克風幾乎收不到她（~0.0001），
+                // 高門檻反而讓正常音量（0.015–0.05）插不進去。用喇叭會誤觸發的話，請戴耳機。
+                const thr = vadCfg.threshold;
                 const need = audible ? vadCfg.bargeHits
                            : (_awaitingResponse ? vadCfg.contHits : vadCfg.hits);
                 if (rms >= thr) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }

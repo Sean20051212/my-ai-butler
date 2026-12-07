@@ -391,7 +391,7 @@ cosyvoice = CosyVoice2(shared_model_dir, load_jit=False, load_trt=False, fp16=Fa
 > **現況：✅ 完成，但預設關閉打斷。**
 > - VAD 在前端（[index.html](../index.html) 的 `vadCfg`），目前預設值 `threshold 0.006 / hits 2 / misses 18 / graceMs 400 / prerollMs 300`。
 > - **預設半雙工**：她回覆期間麥克風不收音，避免被她自己的聲音誤觸發打斷（commit `5f1b5e3`、`aba8ae5`）。
-> - 打斷可以開啟（`bargeIn: true`，可在設定視窗切換或 Console `vadTune({ bargeIn: true })`），開啟時用較高門檻（`bargeThreshold 0.03`、`bargeHits 5`）降低誤觸發。
+> - 打斷可以開啟（`bargeIn: true`，可在設定視窗切換或 Console `vadTune({ bargeIn: true })`），開啟時音量門檻和平常相同（跟著靈敏度滑桿），只多要求連續 5 格（`bargeHits 5`，約 160ms）。2026-12-08 起拿掉了原本另設的 `bargeThreshold 0.03`：實測戴耳機時麥克風幾乎收不到她的聲音，0.03 反而讓正常音量的插話插不進去。用喇叭外放會自我打斷，需戴耳機。
 > - 麥克風關掉 `echoCancellation`，否則會把播放聲音一起壓掉（commit `c79a5b2`）。
 > - 「取消上一輪、開始新一輪」的決策後來抽到 [backend/conversation_manager.py](../backend/conversation_manager.py)（自由對話 Phase 1）。
 > - 原文的程式骨架（`VADInterface`、`ConversationSupervisor`）已被實際實作取代，這裡不再保留。

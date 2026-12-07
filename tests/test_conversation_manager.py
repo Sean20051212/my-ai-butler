@@ -305,10 +305,91 @@ async def test_typed_filler_while_she_talks_is_ignored():
     mgr.shutdown()
 
 
+class _HistState:
+    """Mimics CharacterState's chat_history list."""
+
+    def __init__(self):
+        self.chat_history = []
+        self.energy_level = 80
+        self.current_mood = "neutral"
+
+    def add_to_history(self, user, reply):
+        self.chat_history += [{"role": "user", "content": user},
+                              {"role": "assistant", "content": reply}]
+
+
+def _finished_turn(state):
+    """A turn that sends all its audio and ends (frontend still playing)."""
+    async def turn(text, emit, register_queue):
+        for i, s in enumerate(["第一句。", "第二句。"]):
+            await emit({"type": "reply_chunk", "text": s})
+            await emit({"type": "audio", "seq": i, "base64": "QQ=="})
+        state.add_to_history(text, "第一句。第二句。")
+        await emit({"type": "turn_end"})
+    return turn
+
+
+@pytest.mark.asyncio
+async def test_filler_after_turn_ended_but_still_playing_resumes():
+    state = _HistState()
+    spoken = []
+
+    async def speak(sentences, emit, register_queue):
+        spoken.append(list(sentences))
+
+    mgr, _ = _make(_finished_turn(state), state=state, speak=speak)
+    await mgr.handle_user_text("幾點了")
+    await _settle()
+    assert not mgr.busy  # backend is done; the frontend is still playing
+    await mgr.interrupt(heard=2, audible=True)
+    await mgr.handle_user_text("嗯哼")
+    await _settle()
+    assert spoken == [["第二句。"]]
+    assert len(state.chat_history) == 2  # not logged twice
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_real_utterance_after_turn_ended_rewrites_history():
+    state = _HistState()
+    started = []
+
+    async def turn(text, emit, register_queue):
+        started.append(text)
+        await _finished_turn(state)(text, emit, register_queue)
+
+    mgr, _ = _make(turn, state=state)
+    await mgr.handle_user_text("幾點了")
+    await _settle()
+    await mgr.interrupt(heard=1, audible=True)
+    await mgr.handle_user_text("我要去睡了")
+    await _settle()
+    assert state.chat_history[1]["content"] == "第一句。" + cm.INTERRUPTED_SUFFIX
+    assert started == ["幾點了", "我要去睡了"]
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_speaking_after_she_finished_playing_is_not_an_interruption():
+    state = _HistState()
+    spoken = []
+
+    async def speak(sentences, emit, register_queue):
+        spoken.append(sentences)
+
+    mgr, _ = _make(_finished_turn(state), state=state, speak=speak)
+    await mgr.handle_user_text("幾點了")
+    await _settle()
+    await mgr.interrupt(heard=2, audible=False)  # playback already over
+    assert mgr._interrupted is None
+    mgr.shutdown()
+
+
 def test_is_filler():
     assert is_filler("嗯")
     assert is_filler("對啊。")
     assert is_filler("哈哈")
+    assert is_filler("嗯哼")
     assert not is_filler("")
     assert not is_filler("對了我跟你說")
     assert not is_filler("好啊我們走吧")

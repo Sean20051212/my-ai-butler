@@ -150,7 +150,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     await manager.handle_user_text(text)
             elif mtype == "interrupt":
                 heard = data.get("heard")
-                await manager.interrupt(heard if isinstance(heard, int) and heard >= 0 else None)
+                await manager.interrupt(
+                    heard if isinstance(heard, int) and heard >= 0 else None,
+                    audible=data.get("audible") is True,
+                )
             elif mtype == "heard":
                 heard = data.get("heard")
                 if isinstance(heard, int) and heard >= 0:

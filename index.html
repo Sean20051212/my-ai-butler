@@ -327,7 +327,9 @@
 
         function sendInterrupt() {
             const heard = _heardSegments();
-            try { ws.send(JSON.stringify({ type: 'interrupt', heard })); } catch (e) {}
+            // audible：她還在播（後端可能早就送完、以為這輪結束了），讓後端知道這是插話。
+            const audible = _aiSpeaking();
+            try { ws.send(JSON.stringify({ type: 'interrupt', heard, audible })); } catch (e) {}
         }
 
         // 附和聲不走語音佇列（不佔 seq、不影響回覆播放），直接用引擎播放並對嘴。

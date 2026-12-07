@@ -60,7 +60,7 @@ USER_SPEAKING_GUARD = 120.0
 
 # ── Phase 4: overlap + backchannel ───────────────────────────────────────────
 INTERRUPTED_SUFFIX = "……（話說到一半被主人打斷了）"
-_FILLER_CHARS = set("嗯恩喔哦噢對好是哈欸誒啊阿呃唔嘛啦呀耶ㄜ")
+_FILLER_CHARS = set("嗯恩喔哦噢對好是哈欸誒啊阿呃唔嘛啦呀耶ㄜ哼亨")
 _PUNCT_RE = re.compile(r"[\s，。！？、…~～.,!?]+")
 BACKCHANNELS = ["嗯嗯，然後呢？", "真的假的？", "哇，是喔？", "欸，真的喔？", "嗯嗯，我在聽。"]
 BACKCHANNEL_MIN_SPEECH_MS = 3000
@@ -127,6 +127,9 @@ class ConversationManager:
         # Segments the frontend had actually played when the next utterance
         # started (it holds audio back while you add to what you said).
         self._client_heard: int | None = None
+        # The turn that just finished on the backend (its audio may still be
+        # playing on the frontend), for talk-over after the turn ended.
+        self._last_done: dict | None = None
 
         self._last_activity = self._clock()
         self._user_speaking_since: float | None = None
@@ -211,17 +214,27 @@ class ConversationManager:
         if text:
             await self._respond(text)
 
-    async def interrupt(self, heard: int | None = None) -> None:
+    async def interrupt(self, heard: int | None = None, audible: bool = False) -> None:
         """The user started talking (or pressed the mic): stop speaking now.
 
         *heard* is how many reply segments the user has started hearing (sent by
         the frontend, which knows playback). ``None`` means unknown, in which
-        case every segment already sent counts as heard.
+        case every segment already sent counts as heard. *audible* says the
+        frontend is still playing her reply.
         """
         now = self._clock()
         self._last_activity = now
         self._user_speaking_since = now
         if not self.busy:
+            # The backend finishes a turn once its last audio is *sent*, but the
+            # frontend may still be playing it. Talking over that is still an
+            # interruption of the turn that just ended.
+            done = self._last_done
+            self._last_done = None
+            if audible and done and done["chunks"] and heard:
+                self._interrupted = dict(done, heard=min(heard, len(done["chunks"])),
+                                         in_history=True)
+                self._arm_followup()
             return
         turn = self._turn
         if heard is None:
@@ -308,6 +321,9 @@ class ConversationManager:
                 turn.audio_n += 1
             elif kind == "turn_end":
                 self._last_activity = self._clock()
+                if turn.kind in ("user", "proactive") and turn.chunks:
+                    self._last_done = {"text": turn.text, "kind": turn.kind,
+                                       "chunks": list(turn.chunks)}
             await self._emit(msg)
         return emit
 
@@ -317,6 +333,7 @@ class ConversationManager:
     async def _respond(self, text: str, kind: str = "user") -> None:
         await self.cancel()  # a new message supersedes the in-flight turn
         self._cancel_followup()
+        self._last_done = None
         turn = _Turn(text=text, kind=kind, started_at=self._clock())
         self._turn = turn
         emit = self._make_emit(turn)
@@ -334,6 +351,7 @@ class ConversationManager:
             self._record_interrupted(intr)
             return
         await self.cancel()
+        self._last_done = None
         turn = _Turn(text=intr["text"], kind="resume", started_at=self._clock())
         self._turn = turn
         emit = self._make_emit(turn)
@@ -341,7 +359,8 @@ class ConversationManager:
 
         async def _run():
             await self._speak(rest, emit, self._register_queue)
-            self._add_history(intr["text"], full_reply)
+            if not intr.get("in_history"):  # a finished turn is already recorded
+                self._add_history(intr["text"], full_reply)
 
         self._task = asyncio.create_task(_run())
 
@@ -358,8 +377,22 @@ class ConversationManager:
 
     def _record_interrupted(self, intr: dict) -> None:
         spoken = "".join(intr["chunks"][: intr["heard"]]).strip()
-        if spoken:
+        if not spoken:
+            return
+        if intr.get("in_history"):
+            # The finished turn already logged its full reply; she never got
+            # to say all of it, so rewrite that entry instead of adding one.
+            self._rewrite_last_reply(intr["text"], spoken + INTERRUPTED_SUFFIX)
+        else:
             self._add_history(intr["text"], spoken + INTERRUPTED_SUFFIX)
+
+    def _rewrite_last_reply(self, user: str, reply: str) -> None:
+        history = getattr(self._state, "chat_history", None)
+        if (isinstance(history, list) and len(history) >= 2
+                and history[-1].get("role") == "assistant"
+                and history[-2].get("role") == "user"
+                and history[-2].get("content") == user):
+            history[-1]["content"] = reply
 
     def _add_history(self, user: str, reply: str) -> None:
         if self._state is not None and hasattr(self._state, "add_to_history"):

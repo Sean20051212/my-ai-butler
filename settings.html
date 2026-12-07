@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>設定</title>
+    <style>
+        :root { --bg:#1e1e28; --panel:#2a2a36; --line:#3a3a46; --accent:#0984e3; --text:#eee; --muted:#9ecbff; }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 14px 16px; background: var(--bg); color: var(--text);
+               font-family: "Microsoft JhengHei", sans-serif; font-size: 14px; }
+        h2 { margin: 0 0 12px; font-size: 18px; }
+        /* 每個功能區塊：加新設定只要照這個結構複製一段即可 */
+        .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+               padding: 10px 12px; margin-bottom: 12px; }
+        .sec-title { color: var(--muted); font-weight: bold; margin-bottom: 8px; }
+        .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
+        .row > span { flex-shrink: 0; }
+        input[type=range] { flex: 1; cursor: pointer; }
+        input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+        select, input[type=text], input[type=password] { flex: 1; max-width: 190px; padding: 5px 6px;
+               border-radius: 6px; border: 1px solid var(--line); background: #1a1a22; color: var(--text); }
+        select:disabled { opacity: 0.4; cursor: not-allowed; }
+        button { border: none; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; padding: 6px 12px; }
+        button:hover { filter: brightness(1.12); }
+        button.mini { background: #444; padding: 5px 9px; font-size: 12px; }
+        #cloud-form { display: none; flex-direction: column; gap: 6px; margin-top: 8px; }
+        #cloud-form input { max-width: none; }
+        .btn-row { display: flex; justify-content: flex-end; gap: 6px; }
+    </style>
+</head>
+<body>
+    <h2>設定</h2>
+
+    <div class="sec">
+        <div class="row"><span>🔊 音量</span><input type="range" id="set-vol" min="0" max="1" step="0.05"></div>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">🎧 語音</div>
+        <div class="row"><span>免持模式</span><input type="checkbox" id="set-handsfree"></div>
+        <div class="row"><span>靈敏度</span><input type="range" id="set-vad-sens" min="0" max="1" step="0.05"></div>
+        <div class="row" title="她講話時你一開口就打斷她。用喇叭會被麥克風收到她自己的聲音而誤打斷，建議戴耳機"><span>講話中可打斷（需戴耳機）</span><input type="checkbox" id="set-bargein"></div>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">💬 對話</div>
+        <div class="row"><span>主動找你聊天</span><input type="checkbox" id="set-proactive"></div>
+        <div class="row" title="你講話停頓時她會「嗯嗯、然後呢」。用喇叭會被麥克風收進去，建議戴耳機"><span>附和聲（需戴耳機）</span><input type="checkbox" id="set-backchannel"></div>
+        <div class="row" title="邊講邊顯示辨識到的字，會多用一些 CPU/GPU"><span>即時字幕</span><input type="checkbox" id="set-livecaption"></div>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">🎥 畫面</div>
+        <div class="row"><span>鏡頭遠近</span><input type="range" id="set-zoom" min="1" max="4" step="0.1"></div>
+        <button id="set-reset-cam" style="width:100%">重置鏡頭</button>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">🪟 視窗</div>
+        <div class="row"><span>形狀</span><select id="set-shape"><option value="rect">長方形（全身）</option><option value="square">正方形（頭肩）</option></select></div>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">🧠 大腦</div>
+        <div class="row"><span>模式</span><select id="set-llm"><option value="ollama">本地(快·免費)</option><option value="cloud">外部(聰明)</option></select></div>
+        <div class="row"><span>外部模型</span><select id="set-cloud"></select></div>
+        <div class="btn-row">
+            <button id="set-cloud-del" class="mini" title="刪除選中的外部模型">🗑</button>
+            <button id="set-cloud-add" class="mini">＋ 新增</button>
+        </div>
+        <div id="cloud-form">
+            <input type="text" id="cf-name" placeholder="名稱（例：deepseek）">
+            <input type="text" id="cf-url" placeholder="base_url（例：https://api.deepseek.com/v1）">
+            <input type="text" id="cf-model" placeholder="模型（例：deepseek-chat）">
+            <input type="password" id="cf-key" placeholder="API key">
+            <button id="cf-save">儲存並使用</button>
+        </div>
+    </div>
+
+    <div class="sec">
+        <div class="sec-title">💾 記憶</div>
+        <div class="row"><span>長期記憶</span><input type="checkbox" id="set-memory"></div>
+    </div>
+
+    <script>
+        const { ipcRenderer } = require('electron');
+        const API = 'http://127.0.0.1:8000';
+
+        // 前端設定：透過 main 送到桌寵視窗套用（fe-set）
+        const feSet = (key, value) => ipcRenderer.send('fe-set', { key, value });
+
+        // VAD 靈敏度滑桿 ↔ 門檻（反比）
+        const VAD_T_MIN = 0.004, VAD_T_MAX = 0.04;
+        const sensToThreshold = (s) => VAD_T_MAX - s * (VAD_T_MAX - VAD_T_MIN);
+        const thresholdToSens = (t) => (VAD_T_MAX - t) / (VAD_T_MAX - VAD_T_MIN);
+
+        const $ = (id) => document.getElementById(id);
+
+        // ── 前端設定控制項 ──
+        $('set-vol').addEventListener('input', (e) => feSet('volume', parseFloat(e.target.value)));
+        $('set-handsfree').addEventListener('change', (e) => feSet('handsfree', e.target.checked));
+        $('set-vad-sens').addEventListener('input', (e) => feSet('vadThreshold', sensToThreshold(parseFloat(e.target.value))));
+        $('set-bargein').addEventListener('change', (e) => feSet('bargeIn', e.target.checked));
+        $('set-backchannel').addEventListener('change', (e) => feSet('backchannel', e.target.checked));
+        $('set-livecaption').addEventListener('change', (e) => feSet('liveCaption', e.target.checked));
+        $('set-zoom').addEventListener('input', (e) => feSet('zoom', parseFloat(e.target.value)));
+        $('set-reset-cam').addEventListener('click', () => { feSet('reset-cam', true); setTimeout(loadFrontend, 100); });
+        $('set-shape').addEventListener('change', (e) => feSet('shape', e.target.value));
+
+        async function loadFrontend() {
+            const s = await ipcRenderer.invoke('fe-get') || {};
+            if (typeof s.volume === 'number') $('set-vol').value = s.volume;
+            $('set-handsfree').checked = !!s.handsfree;
+            if (typeof s.vadThreshold === 'number') $('set-vad-sens').value = thresholdToSens(s.vadThreshold);
+            $('set-bargein').checked = !!s.bargeIn;
+            $('set-backchannel').checked = !!s.backchannel;
+            $('set-livecaption').checked = !!s.liveCaption;
+            if (typeof s.zoom === 'number') $('set-zoom').value = s.zoom;
+            if (s.shape) $('set-shape').value = s.shape;
+        }
+
+        // ── 後端設定（大腦/記憶）：直接打 /settings API ──
+        async function _get() { try { return await (await fetch(API + '/settings')).json(); } catch (e) { return null; } }
+        async function _post(patch) { try { return await (await fetch(API + '/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })).json(); } catch (e) { return null; } }
+        async function _addCloud(b) { try { return await (await fetch(API + '/cloud-providers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json(); } catch (e) { return null; } }
+        async function _delCloud(n) { try { return await (await fetch(API + '/cloud-providers/' + encodeURIComponent(n), { method: 'DELETE' })).json(); } catch (e) { return null; } }
+
+        function applyBackend(s) {
+            if (!s) return;
+            $('set-llm').value = s.llm_provider;
+            const cloud = $('set-cloud');
+            cloud.innerHTML = '';
+            (s.cloud_providers || []).forEach((p) => {
+                const o = document.createElement('option');
+                o.value = p.name; o.textContent = p.name + '（' + p.model + '）';
+                cloud.appendChild(o);
+            });
+            if (s.active_cloud) cloud.value = s.active_cloud;
+            const isLocal = (s.llm_provider !== 'cloud');
+            cloud.disabled = isLocal;
+            $('set-cloud-del').disabled = isLocal || !(s.cloud_providers || []).length;
+            $('set-memory').checked = !!s.memory_enabled;
+            $('set-proactive').checked = s.proactive_enabled !== false;
+        }
+
+        $('set-llm').addEventListener('change', async () => applyBackend(await _post({ llm_provider: $('set-llm').value })));
+        $('set-cloud').addEventListener('change', async () => applyBackend(await _post({ active_cloud: $('set-cloud').value })));
+        $('set-cloud-add').addEventListener('click', () => { const f = $('cloud-form'); f.style.display = (f.style.display === 'flex') ? 'none' : 'flex'; });
+        $('set-cloud-del').addEventListener('click', async () => { if ($('set-cloud').value) applyBackend(await _delCloud($('set-cloud').value)); });
+        $('cf-save').addEventListener('click', async () => {
+            const name = $('cf-name').value.trim(), base_url = $('cf-url').value.trim(),
+                  model = $('cf-model').value.trim(), api_key = $('cf-key').value.trim();
+            if (!name || !base_url || !model || !api_key) { alert('四個欄位都要填。'); return; }
+            await _addCloud({ name, base_url, model, api_key });
+            await _post({ llm_provider: 'cloud' });
+            applyBackend(await _get());
+            $('cloud-form').style.display = 'none';
+            ['cf-name', 'cf-url', 'cf-model', 'cf-key'].forEach(id => $(id).value = '');
+        });
+        $('set-memory').addEventListener('change', () => _post({ memory_enabled: $('set-memory').checked }));
+        $('set-proactive').addEventListener('change', () => _post({ proactive_enabled: $('set-proactive').checked }));
+
+        // 開窗時載入現況
+        loadFrontend();
+        _get().then(applyBackend);
+    </script>
+</body>
+</html>

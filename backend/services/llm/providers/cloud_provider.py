@@ -1,17 +1,76 @@
+import asyncio
+
+from openai import OpenAI
+
+from backend.config import (
+    CHAT_TEMPERATURE,
+    CLOUD_API_KEY,
+    CLOUD_BASE_URL,
+    CLOUD_MODEL,
+)
 from backend.services.llm.base import BaseLLMProvider
+
+# Sentinel so a blocking generator drained in a thread can signal "no more".
+_STREAM_DONE = object()
 
 
 class CloudLLMProvider(BaseLLMProvider):
-    """Skeleton for a cloud LLM backend (Claude / Gemini / …).
+    """A hosted LLM behind any OpenAI-compatible API.
 
-    Intentionally unimplemented: the project keeps inference local (Ollama)
-    for now and reserves this as the extension point for a hosted API.
+    Works with OpenAI, DeepSeek, OpenRouter, Groq, Qwen/DashScope, Moonshot, …
+    — just point CLOUD_BASE_URL / CLOUD_MODEL / CLOUD_API_KEY at your provider.
+    Much smarter than the local 7B (better instruction-following, fewer stray
+    English words, more common sense), at the cost of latency, money, internet,
+    and no longer being local/private.
     """
 
+    def __init__(
+        self,
+        base_url: str = CLOUD_BASE_URL,
+        api_key: str = CLOUD_API_KEY,
+        model: str = CLOUD_MODEL,
+    ) -> None:
+        self._model = model
+        self._api_key = api_key
+        # Construct with a placeholder so import/factory never fails; the real
+        # check happens on first use with a clear message.
+        self._client = OpenAI(base_url=base_url, api_key=api_key or "not-set")
+
+    def _require_key(self) -> None:
+        if not self._api_key:
+            raise ValueError("外部模型未設定 API 金鑰，請在設定面板為它填入 key。")
+
     def chat(self, messages: list) -> str:
-        # TODO: implement once the cloud vendor is decided (Claude / Gemini /
-        # OpenAI …).  Wire up the API key from config/env, map *messages* to
-        # the vendor's chat format, and return the raw reply text.
-        raise NotImplementedError(
-            "雲端 provider 尚未實作，待後續決定要接哪家 API"
+        self._require_key()
+        completion = self._client.chat.completions.create(
+            model=self._model,
+            messages=messages,
+            temperature=CHAT_TEMPERATURE,
+            frequency_penalty=0.3,
         )
+        return completion.choices[0].message.content
+
+    async def chat_stream(self, messages: list):
+        self._require_key()
+        stream = await asyncio.to_thread(
+            self._client.chat.completions.create,
+            model=self._model,
+            messages=messages,
+            temperature=CHAT_TEMPERATURE,
+            frequency_penalty=0.3,
+            stream=True,
+        )
+
+        def _next():
+            try:
+                return next(stream)
+            except StopIteration:
+                return _STREAM_DONE
+
+        while True:
+            chunk = await asyncio.to_thread(_next)
+            if chunk is _STREAM_DONE:
+                break
+            delta = chunk.choices[0].delta.content
+            if delta:
+                yield delta

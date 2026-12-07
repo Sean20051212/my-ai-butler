@@ -37,6 +37,9 @@ class VlmSource(VisionSource):
                     "content": _VISION_PROMPT,
                     "images":  [img_bytes],
                 }],
+                # Unload llava right after captioning — this last-resort VLM must
+                # not squat ~4.7GB of VRAM alongside the chat model and TTS.
+                keep_alive=0,
             )
             description = response["message"]["content"].strip()
         except Exception:

@@ -6,25 +6,45 @@
     <style>
         body { margin: 0; background: transparent; overflow: hidden; font-family: "Microsoft JhengHei", sans-serif; }
         canvas { display: block; width: 100vw; height: 100vh; position: absolute; z-index: 1; }
-        #drag-zone { position: absolute; top: 0; left: 0; width: 100vw; height: calc(100vh - 100px); z-index: 5; -webkit-app-region: drag; }
-        #chat-container { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; }
-        #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 15px; border-radius: 10px; margin-bottom: 10px; width: 100%; text-align: center; font-size: 16px; display: none; text-shadow: 1px 1px 2px black; }
+        #drag-zone { position: absolute; top: 0; left: 0; width: 100vw; height: calc(100vh - 100px); z-index: 5; cursor: move; }
+        /* font-size 用 vmin → 整條聊天欄的字/內距/按鈕（都用 em）跟著視窗縮放 */
+        #chat-container { position: absolute; bottom: 2.5vmin; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; width: 80%; font-size: 3.2vmin; }
+        #dialogue-box { background: rgba(0, 0, 0, 0.6); color: white; padding: 0.9em; border-radius: 0.6em; margin-bottom: 0.6em; width: 100%; text-align: center; font-size: 1em; display: none; text-shadow: 1px 1px 2px black; }
         #input-area { display: flex; width: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        #user-input { flex-grow: 1; padding: 10px; border-radius: 5px 0 0 5px; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
-        #send-btn { padding: 10px 20px; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 5px 5px 0; cursor: pointer; transition: background 0.2s; }
+        /* ── 角落按鈕（⚙️ 開設定視窗、🔓/🔒 鎖定）── */
+        #settings-btn, #lock-btn { position: absolute; top: 8px; z-index: 20; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; cursor: pointer; transition: background 0.2s; }
+        #settings-btn { right: 8px; }
+        #lock-btn { right: 46px; }
+        #settings-btn:hover, #lock-btn:hover { background: rgba(0,0,0,0.7); }
+        #lock-btn.locked { background: #0984e3; }
+        #user-input { flex-grow: 1; padding: 0.6em; font-size: 1em; border-radius: 0; border: none; outline: none; background: rgba(255, 255, 255, 0.9); }
+        #send-btn { padding: 0.6em 1.2em; font-size: 1em; border: none; background: #ff7675; color: white; font-weight: bold; border-radius: 0 0.35em 0.35em 0; cursor: pointer; transition: background 0.2s; }
         #send-btn:hover { background: #d63031; }
+        #vad-btn { padding: 0.6em 0.85em; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 1em; border-radius: 0.35em 0 0 0.35em; cursor: pointer; transition: background 0.2s; }
+        #vad-btn:hover { background: #fff; }
+        #vad-btn.active { background: #0984e3; color: #fff; animation: pulse 1.5s infinite; }
+        #mic-btn { padding: 0.6em 0.85em; border: none; background: rgba(255,255,255,0.9); color: #333; font-size: 1em; border-radius: 0; cursor: pointer; transition: background 0.2s; }
+        #mic-btn:hover { background: #fff; }
+        #mic-btn.recording { background: #d63031; color: #fff; animation: pulse 1s infinite; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
     </style>
 </head>
 <body>
     <div id="drag-zone"></div>
-    
-    <script src="pixi.min.js"></script>
+
+    <button id="lock-btn" title="鎖定視窗（固定位置與大小、維持最上層）">🔓</button>
+    <button id="settings-btn" title="設定">⚙️</button>
+
+    <script src="pixi.v8.min.js"></script>
+    <script src="pixi-sound.min.js"></script>
     <script src="live2dcubismcore.min.js"></script>
-    <script src="cubism4.min.js"></script>
+    <script src="live2d-engine.min.js"></script>
     
     <div id="chat-container">
         <div id="dialogue-box"></div>
         <div id="input-area">
+            <button id="vad-btn" title="免持模式：開放麥克風，直接說話、自動打斷與送出">🎧</button>
+            <button id="mic-btn" title="按一下開始錄音，再按一下結束並送出">🎤</button>
             <input type="text" id="user-input" placeholder="說點什麼吧..." autocomplete="off">
             <button id="send-btn">發送</button>
         </div>
@@ -34,118 +54,853 @@
         const Live2DModel = window.PIXI?.live2d?.Live2DModel || window.Live2DModel;
         let live2dModel = null;
 
+        // 可即時調整的鏡頭參數。zoom：相對「完整入鏡」的倍數（1=整個模型剛好入鏡，
+        // 放大看臉可用 2~3）；x/y：模型在畫面上的位置(0..1)。
+        // 除錯時可在 DevTools Console 直接呼叫：frameModel({ zoom: 2.5, y: 0.9 })
+        let fitScale = 1;
+        const camera = { zoom: 2.5, x: 0.5, y: 1 };   // 日常預設：上半身特寫
+
+        // 視窗形狀：長方形(全身) / 正方形(頭肩)。切換會改視窗尺寸 + 鏡頭預設。
+        const SHAPES = {
+            rect:   { w: 500, h: 800, zoom: 2.5, y: 1.0 },
+            square: { w: 500, h: 500, zoom: 3.6, y: 1.35 },
+        };
+        let currentShape = 'rect';
+        let windowLocked = false;
+        function _ipc(channel, payload) { try { require('electron').ipcRenderer.send(channel, payload); } catch (e) {} }
+        function setShape(shape) {
+            if (!SHAPES[shape]) return;
+            currentShape = shape;
+            const sh = SHAPES[shape];
+            _ipc('set-window-shape', { width: sh.w, height: sh.h });
+            camera.y = sh.y;
+            const savedZoom = _loadSettings()['zoom_' + shape];
+            camera.zoom = (typeof savedZoom === 'number') ? savedZoom : sh.zoom;
+            if (live2dModel) applyCamera();
+            const sz = document.getElementById('set-zoom'); if (sz) sz.value = camera.zoom;
+            _saveSettings({ shape });
+        }
+
+        function applyCamera() {
+            if (!live2dModel) return;
+            live2dModel.anchor.set(0.5, 0.5);
+            live2dModel.scale.set(1);
+            fitScale = Math.min(window.innerWidth / live2dModel.width,
+                                window.innerHeight / live2dModel.height) * 0.95;
+            live2dModel.scale.set(fitScale * camera.zoom);
+            live2dModel.x = window.innerWidth * camera.x;
+            live2dModel.y = window.innerHeight * camera.y;
+        }
+        window.frameModel = (opts = {}) => {
+            Object.assign(camera, opts);
+            applyCamera();
+            console.log('camera=', JSON.stringify(camera));
+        };
+
+        // 凝視方向，直接餵 focusController 的正規化座標 [-1,1]，與視窗大小/位置無關。
+        // (0,0)=中性；nx 正=右、ny 正=下。除錯時可在 Console 呼叫：lookAt(0.3, 0.2)
+        const gaze = { nx: 0, ny: 0 };
+        window.lookAt = (nx = 0, ny = 0) => {
+            gaze.nx = nx; gaze.ny = ny;
+            const fc = live2dModel && live2dModel.internalModel && live2dModel.internalModel.focusController;
+            if (!fc || typeof fc.focus !== 'function') {
+                console.warn('focusController.focus 不存在，無法調整凝視');
+                return;
+            }
+            fc.focus(nx, ny);
+            console.log('gaze=', JSON.stringify(gaze));
+        };
+
+        // 隱藏脖子上的浮水印「牌子」(Part187)。把屬於該 part 的 drawable 每幀
+        // 透明度設 0——包在 coreModel.update 之後，確保 render 前就是透明的。
+        window.hideWatermark = (partId = 'Part187') => {
+            try {
+                const im = live2dModel && live2dModel.internalModel;
+                let cm = im && im.coreModel;
+                // coreModel 可能是框架的 CubismModel 包裝；往下解出底層 Live2DCubismCore.Model
+                let raw = cm;
+                if (raw && !(raw.parts && raw.drawables)) {
+                    if (typeof raw.getModel === 'function') raw = raw.getModel();
+                    else if (raw._model) raw = raw._model;
+                }
+                if (!raw || !raw.parts || !raw.drawables) {
+                    console.warn('[watermark] 找不到 core model。cm keys =', cm && Object.keys(cm),
+                                 '| internalModel keys =', im && Object.keys(im));
+                    return;
+                }
+                const partIds = Array.from(raw.parts.ids || []);
+                const target = partIds.indexOf(partId);
+                if (target < 0) { console.warn('[watermark] 找不到 part', partId, '前幾個:', partIds.slice(0, 8)); return; }
+                const parents = raw.drawables.parentPartIndices;
+                const count = raw.drawables.count;
+                const hideIdx = [];
+                for (let i = 0; i < count; i++) if (parents[i] === target) hideIdx.push(i);
+                console.log('[watermark]', partId, '對應 drawables:', hideIdx);
+                if (!hideIdx.length) { console.warn('[watermark] 該 part 下沒有 drawable'); return; }
+                const orig = raw.update.bind(raw);
+                raw.update = function () { orig(); for (const j of hideIdx) raw.drawables.opacities[j] = 0; };
+                console.log('[watermark] 已隱藏', partId);
+            } catch (e) { console.warn('[watermark] 失敗:', e); }
+        };
+
         async function init() {
             if (!Live2DModel) return;
 
-            const app = new PIXI.Application({
-                autoStart: true, resizeTo: window, backgroundAlpha: 0, antialias: true
-            });
-            document.body.appendChild(app.view);
+            // PixiJS v8: Application options go to init(), which is async.
+            const app = new PIXI.Application();
+            await app.init({ resizeTo: window, backgroundAlpha: 0, antialias: true });
+            document.body.appendChild(app.canvas);
 
             try {
-                const modelPath = "./model/Yachiyo/八千代辉夜姬.model3.json";
+                // untitled-pixi-live2d-engine auto-enables high-precision masks,
+                // so this Cubism 5 model's 20+ clipping masks render correctly.
+                const modelPath = "./model/Furina/furina.model3.json";
                 live2dModel = await Live2DModel.from(modelPath);
                 app.stage.addChild(live2dModel);
-                live2dModel.anchor.set(0.5, 0.5); 
-                live2dModel.x = window.innerWidth / 2;
-                live2dModel.y = window.innerHeight / 2;
-                let currentScale = (window.innerHeight * 0.8) / live2dModel.height;
-                live2dModel.scale.set(currentScale);
-                
-                // 🌟 核心防護：徹底關閉模型的滑鼠互動與視線追蹤
-                live2dModel.autoInteract = false;
+
+                // 關掉引擎內建的滑鼠追蹤（座標有 bug、又被拖曳區擋住），改用下方 IPC 版
+                try { live2dModel.autoInteract = false; } catch (e) {}
+                try { live2dModel.eventMode = 'none'; live2dModel.interactive = false; } catch (e) {}
+
+                // 完整入鏡（fit-to-view），確保臉不會被切掉
+                applyCamera();
+                window.addEventListener('resize', applyCamera);
+
+                // 隱藏脖子上的「牌子」浮水印
+                hideWatermark();
+
+                // Ctrl+滾輪 縮放視窗（交給 main process 做 setSize）
+                window.addEventListener('wheel', (e) => {
+                    if (windowLocked || !e.ctrlKey) return;
+                    e.preventDefault();
+                    const factor = e.deltaY < 0 ? 1.05 : 0.95;
+                    try { require('electron').ipcRenderer.send('resize-window', factor); } catch (err) {}
+                }, { passive: false });
+
+                // 手動拖曳視窗：在拖曳區按下左鍵 → 交給 main 跟著游標移動視窗
+                const dragZone = document.getElementById('drag-zone');
+                if (dragZone) {
+                    dragZone.addEventListener('mousedown', (e) => {
+                        if (windowLocked || e.button !== 0) return;
+                        try { require('electron').ipcRenderer.send('drag-start'); } catch (err) {}
+                    });
+                    window.addEventListener('mouseup', () => {
+                        try { require('electron').ipcRenderer.send('drag-end'); } catch (err) {}
+                    });
+                }
+
+                // 視線追隨滑鼠：main process 每 33ms 送來「游標相對視窗的正規化座標」，
+                // 餵給 focusController。這樣即使滑鼠在拖曳區或視窗外也能正確追蹤。
+                try {
+                    require('electron').ipcRenderer.on('cursor', (_e, p) => {
+                        const fc = live2dModel && live2dModel.internalModel && live2dModel.internalModel.focusController;
+                        if (fc) fc.focus(Math.max(-1, Math.min(1, p.nx)), Math.max(-1, Math.min(1, p.ny)));
+                    });
+                } catch (e) { console.warn('游標 IPC 追蹤不可用:', e && e.message); }
 
             } catch (e) {
                 console.error("模型加載失敗:", e);
+                dialogBox.style.display = 'block';
+                dialogBox.innerText = "模型載入失敗：" + (e && e.stack ? e.stack : (e && e.message ? e.message : e));
             }
         }
         
         const inputField = document.getElementById('user-input');
         const sendBtn = document.getElementById('send-btn');
+        const micBtn = document.getElementById('mic-btn');
+        const vadBtn = document.getElementById('vad-btn');
         const dialogBox = document.getElementById('dialogue-box');
 
-        let audioCtx = null;
+        let currentAudioUrl = null;
 
-        function setMouth(value) {
-            if (live2dModel)
-                live2dModel.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', value);
+        // ── WebSocket 傳輸 ──────────────────────────────────────────────
+        // 取代原本一次性的 POST /chat。持久連線才能做「串流多段語音」與
+        // 「講話中被打斷」。斷線會自動重連。
+        const WS_URL = 'ws://127.0.0.1:8000/ws';
+        let ws = null;
+        let wsReady = false;
+
+        function connectWS() {
+            ws = new WebSocket(WS_URL);
+            ws.onopen = () => {
+                wsReady = true; console.log('WS 已連線');
+                _utterIsCont.length = 0; _contCapture = false;  // 舊連線的待回結果不會再來
+                sendFeatureConfig();
+            };
+            ws.onclose = () => { wsReady = false; setTimeout(connectWS, 1000); };
+            ws.onerror = (e) => console.warn('WS 錯誤:', e);
+            ws.onmessage = (ev) => {
+                let msg;
+                try { msg = JSON.parse(ev.data); } catch (e) { return; }
+                handleServerMessage(msg);
+            };
         }
 
-        async function playWithLipSync(base64Wav) {
-            if (!audioCtx) audioCtx = new AudioContext();
-            if (audioCtx.state === 'suspended') await audioCtx.resume();
+        function handleServerMessage(msg) {
+            // 診斷：每則後端訊息記一行（語音只記序號），寫進 logs/frontend.log
+            console.log('[ws] <- ' + msg.type
+                + (msg.text !== undefined ? ' ' + JSON.stringify(msg.text) : '')
+                + (msg.seq !== undefined ? ' seq=' + msg.seq : '')
+                + ' | vad=' + _vadState + ' await=' + _awaitingResponse + ' cont=' + _contCapture);
+            switch (msg.type) {
+                case 'transcript': {             // 語音輸入的辨識結果
+                    const cont = _utterIsCont.length ? _utterIsCont.shift() : false;
+                    if (cont) {
+                        // 補話的結果：空的 = 雜音，她原本那輪不受影響，放行壓住的語音；
+                        // 有內容 = 後端會合併重答（會先送 stopped），舊語音直接清掉。
+                        _contCapture = false;
+                        if (msg.text) {
+                            inputField.value = msg.text;
+                            stopAllAudio();
+                            awaitingFirstChunk = true;
+                            dialogBox.style.display = 'block';
+                            dialogBox.innerText = '思考中...';
+                        } else {
+                            pumpAudio();
+                        }
+                        break;
+                    }
+                    if (msg.text) {
+                        inputField.value = msg.text;  // 讓你看到辨識到什麼
+                    } else {
+                        // 空辨識 → 後端不會開一輪、不會送 turn_end，所以要在這裡
+                        // 解除等待旗標，否則免持 VAD 會永久卡住不再偵測。
+                        _awaitingResponse = false;
+                        dialogBox.style.display = 'block';
+                        dialogBox.innerText = '（沒聽清楚，再說一次？）';
+                    }
+                    break;
+                }
+                case 'emotion':                  // 串流：情緒先到，立刻驅動表情
+                    triggerEmotionAction(msg.emotion);
+                    break;
+                case 'reply_chunk':              // 串流：逐句累加顯示
+                    dialogBox.style.display = 'block';
+                    if (awaitingFirstChunk) { dialogBox.innerText = msg.text; awaitingFirstChunk = false; }
+                    else { dialogBox.innerText += msg.text; }
+                    break;
+                case 'reply':                    // 非串流（HTTP 相容）：整段取代
+                    dialogBox.style.display = 'block';
+                    dialogBox.innerText = msg.text || '（沉默）';
+                    triggerEmotionAction(msg.emotion);
+                    awaitingFirstChunk = false;
+                    break;
+                case 'audio':
+                    enqueueAudio(msg);
+                    break;
+                case 'turn_end':
+                    _awaitingResponse = false;   // 回覆結束，免持模式可再聽下一句
+                    sendBtn.disabled = false;
+                    break;
+                case 'stopped':                  // 被打斷：清掉還沒播的語音
+                    // 不動 _awaitingResponse：合併重答時後端也會送 stopped，接著馬上開新的
+                    // 一輪；這段仍算「她在想」，你再補話要走補話流程而不是打斷。
+                    stopAllAudio();
+                    awaitingFirstChunk = true;
+                    sendBtn.disabled = false;
+                    break;
+                case 'turn_start':               // 她主動開口（沒人問她）：新的一輪
+                    // 新的一輪語音從 seq 0 開始：一定要把播放佇列歸零，否則 expectedSeq 還停在
+                    // 上一輪的段數，seq 0 永遠卡在佇列裡不播，而且佇列非空會讓 VAD 以為她在講、停止收音。
+                    stopAllAudio();
+                    if (_vadState === 'speaking' || recording) break;  // 你正在講，前端不切畫面
+                    awaitingFirstChunk = true;
+                    dialogBox.style.display = 'block';
+                    dialogBox.innerText = '……';
+                    break;
+                case 'resume_local': {           // 只說了「嗯」：從被打斷的時間點接著播
+                    const snap = _resumeSnap; _resumeSnap = null;
+                    resetAudioQueue();
+                    const count = msg.count || 0;
+                    for (let i = 0; i < count; i++) {
+                        let b64 = snap ? snap.segments[i] : null;   // 缺的段當靜音，序號才不會卡住
+                        if (i === 0 && b64 && snap.offset > 0) b64 = _sliceWavBase64(b64, snap.offset);
+                        audioQueue.push({ seq: i, base64: b64 || null });
+                    }
+                    console.log('[audio] 接著播 ' + count + ' 段，第一段從 '
+                        + (snap ? snap.offset.toFixed(2) : '?') + 's 開始' + (snap ? '' : '（沒有存檔，略過）'));
+                    pumpAudio();
+                    break;
+                }
+                case 'partial_transcript':       // 即時字幕：你還在講，先顯示聽到的
+                    if (capturing && msg.text) {
+                        dialogBox.style.display = 'block';
+                        dialogBox.innerText = '🎙 ' + msg.text;
+                    }
+                    break;
+                case 'backchannel':              // 附和聲：你還在講才播，講完了就丟掉
+                    if (_vadState === 'speaking' && msg.base64) playBackchannel(msg.base64);
+                    break;
+            }
+        }
 
+        // 你已經「開始聽到」她回覆的第幾段（含正在播的那段）。打斷時告訴後端，
+        // 後端據此判斷：0 段 = 她還沒出聲（合併你的補充）；>0 = 你插她的話。
+        // 必須在 stopAllAudio() 之前算，因為它會把序號歸零。
+        function _heardSegments() { return expectedSeq + (playing ? 1 : 0); }
+
+        function sendInterrupt() {
+            const heard = _heardSegments();
+            // audible：她還在播（後端可能早就送完、以為這輪結束了），讓後端知道這是插話。
+            const audible = _aiSpeaking();
+            const msg = { type: 'interrupt', heard, audible };
+            _resumeSnap = audible ? _snapshotPlayback() : null;
+            if (_resumeSnap) { msg.resume_from = _resumeSnap.from; msg.buffered = _resumeSnap.segments.length; }
+            try { ws.send(JSON.stringify(msg)); } catch (e) {}
+        }
+
+        // 被打斷時把「播到哪」存起來：正在播的那段 + 播了幾秒，以及佇列裡還沒播的段。
+        // 你只說「嗯」時後端送 resume_local，就從同一個時間點接著播（不重新合成）。
+        // 往回退 RESUME_BACKUP_SEC，讓接回來時不會從半個字開始。
+        const RESUME_BACKUP_SEC = 0.3;
+        let _resumeSnap = null, _curSeg = null;
+        function _snapshotPlayback() {
+            const segments = [];
+            let offset = 0;
+            if (playing && _curSeg) {
+                segments.push(_curSeg.base64);
+                offset = Math.max(0, (performance.now() - _curSeg.startedAt) / 1000 - RESUME_BACKUP_SEC);
+            }
+            let seq = expectedSeq + (playing ? 1 : 0);
+            for (const item of audioQueue) {      // 佇列依 seq 排序；只收連號的
+                if (item.seq !== seq) break;
+                segments.push(item.base64); seq++;
+            }
+            return segments.length ? { from: expectedSeq, segments, offset } : null;
+        }
+
+        // 從 sec 秒處切掉 WAV 前段（PCM，照 blockAlign 對齊），回傳新的 base64；播完了回 null。
+        function _sliceWavBase64(b64, sec) {
+            try {
+                const bin = atob(b64), bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const view = new DataView(bytes.buffer);
+                const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+                let off = 12, fmt = -1, data = -1;
+                while (off + 8 <= bytes.length) {
+                    const id = tag(off), size = view.getUint32(off + 4, true);
+                    if (id === 'fmt ') fmt = off;
+                    if (id === 'data') { data = off; break; }
+                    off += 8 + size + (size % 2);
+                }
+                if (fmt < 0 || data < 0) return b64;
+                const byteRate = view.getUint32(fmt + 16, true), align = view.getUint16(fmt + 20, true) || 1;
+                const dataStart = data + 8, dataSize = Math.min(view.getUint32(data + 4, true), bytes.length - dataStart);
+                const cut = Math.floor(sec * byteRate / align) * align;
+                if (cut >= dataSize - byteRate * 0.1) return null;     // 剩不到 0.1 秒：當作播完了
+                const out = new Uint8Array(dataStart + dataSize - cut);
+                out.set(bytes.subarray(0, dataStart), 0);
+                out.set(bytes.subarray(dataStart + cut, dataStart + dataSize), dataStart);
+                const ov = new DataView(out.buffer);
+                ov.setUint32(4, out.length - 8, true);
+                ov.setUint32(data + 4, dataSize - cut, true);
+                let str = '';
+                for (let i = 0; i < out.length; i += 0x8000) str += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+                return btoa(str);
+            } catch (e) { console.warn('[audio] 切 WAV 失敗，整段重播:', e); return b64; }
+        }
+
+        // 附和聲不走語音佇列（不佔 seq、不影響回覆播放），直接用引擎播放並對嘴。
+        function playBackchannel(base64Wav) {
+            if (!live2dModel || typeof live2dModel.speak !== 'function') return;
+            try {
+                const binary = atob(base64Wav);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+                live2dModel.speak(url, { volume: playbackVolume });
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+            } catch (e) { console.warn('附和聲播放失敗:', e); }
+        }
+
+        // ── 語音播放佇列：嚴格依 seq 順序播放 ──────────────────────────
+        // 後端目前只送一段（seq 0），但任務八會平行合成、依序送多段；佇列
+        // 依 seq 排序、缺號時等待，確保句子 2 一定在句子 3 之前播出。
+        const audioQueue = [];    // 待播的 {seq, base64}
+        let expectedSeq = 0;      // 下一個該播的 seq
+        let playing = false;
+        let playGeneration = 0;   // 打斷時 +1，讓還在跑的計時器/回呼失效
+        let awaitingFirstChunk = false;  // 新一輪的第一段 reply_chunk 要取代「思考中」
+        let playbackVolume = 0.3;        // 語音播放音量（0~1），由音量 bar 控制
+
+        // 專用來「解碼取時長」的 AudioContext（解碼不需要 running 狀態，suspended 也可）
+        let decodeCtx = null;
+        function getDecodeCtx() {
+            if (!decodeCtx) decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
+            return decodeCtx;
+        }
+
+        function resetAudioQueue() {
+            audioQueue.length = 0;
+            expectedSeq = 0;
+            playing = false;
+            playGeneration++;   // 讓上一輪還在跑的 speak/計時器回呼失效
+        }
+
+        function enqueueAudio(msg) {
+            audioQueue.push(msg);
+            audioQueue.sort((a, b) => a.seq - b.seq);
+            pumpAudio();
+        }
+
+        function pumpAudio() {
+            if (playing || _contCapture) return;  // 你正在補話：她的語音先壓著
+
+            const next = audioQueue[0];
+            // 同一輪的序號只會往上；比 expectedSeq 小一定是新的一輪沒歸零，從頭播，
+            // 避免卡死（卡住的佇列會讓 VAD 一直以為她在講而停止收音）。
+            if (next && next.seq < expectedSeq) {
+                console.warn('[audio] seq ' + next.seq + ' < expected ' + expectedSeq + '，視為新的一輪');
+                expectedSeq = next.seq;
+            }
+            if (!next || next.seq !== expectedSeq) return;  // 等缺號的那段到齊
+            audioQueue.shift();
+            if (!next.base64) {          // 靜音段：不播放，但仍要推進序號，否則後面卡住
+                expectedSeq += 1;
+                pumpAudio();
+                return;
+            }
+            playing = true;
+            _curSeg = { base64: next.base64, startedAt: performance.now() };
+            let ctxState = '?';
+            try { const sc = window.PIXI && PIXI.sound && PIXI.sound.context;
+                  const c = sc && (sc.audioContext || sc._ctx); if (c) ctxState = c.state; } catch (e) {}
+            console.log('[audio] 播放 seq=' + next.seq + ' ctx=' + ctxState + ' vol=' + playbackVolume);
+            playSegment(next.base64, () => {
+                console.log('[audio] 播畢 seq=' + next.seq);
+                playing = false;
+                expectedSeq += 1;
+                pumpAudio();
+            });
+        }
+
+        // 用引擎內建的 speak() 播放單段語音並自動對嘴（會在正確時機驅動
+        // model3.json 的 LipSync 群組 → ParamMouthOpenY，避免被每幀 update 蓋掉）。
+        // 需要 @pixi/sound 已載入。
+        function playSegment(base64Wav, onDone) {
+            if (!live2dModel || typeof live2dModel.speak !== 'function') { onDone(); return; }
+
+            const myGen = playGeneration;
             const binary = atob(base64Wav);
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const blob = new Blob([bytes], { type: 'audio/wav' });
+            const url = URL.createObjectURL(blob);
+            currentAudioUrl = url;
 
-            const audioBuffer = await audioCtx.decodeAudioData(bytes.buffer);
-            const source = audioCtx.createBufferSource();
-            source.buffer = audioBuffer;
-
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-            analyser.connect(audioCtx.destination);
-
-            const freqData = new Uint8Array(analyser.frequencyBinCount);
-            let rafId;
-
-            function updateMouth() {
-                analyser.getByteFrequencyData(freqData);
-                // 取低頻段（語音能量集中在前 1/4 頻段）
-                const voiceBand = freqData.slice(0, freqData.length >> 2);
-                const avg = voiceBand.reduce((a, b) => a + b, 0) / voiceBand.length;
-                setMouth(Math.min(1, avg / 80));
-                rafId = requestAnimationFrame(updateMouth);
-            }
-
-            source.onended = () => {
-                cancelAnimationFrame(rafId);
-                setMouth(0);
+            // 只推進一次：onFinish 或計時器誰先到都行；被打斷（換代）則忽略。
+            let done = false;
+            let timer = null;
+            const finish = () => {
+                if (done || myGen !== playGeneration) return;
+                done = true;
+                if (timer) clearTimeout(timer);
+                URL.revokeObjectURL(url);
+                if (currentAudioUrl === url) currentAudioUrl = null;
+                onDone();
             };
 
-            source.start();
-            updateMouth();
+            // 佇列推進「只」靠時長計時器，刻意不接引擎的 onFinish：這個引擎的
+            // onFinish 時機不可靠，可能過早觸發，害我們在上一段還在播時就 speak
+            // 下一段、兩者重疊而把某段吞掉。用「實際時長＋700ms」一定晚於真正
+            // 播完，所以不會提前、不重疊、不跳過，也保證會推進。
+            const arm = (ms) => {
+                if (done || myGen !== playGeneration) return;
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(finish, ms);
+            };
+            // 先用位元組估算（44.1 B/ms @ 22050Hz 16-bit），解碼成功再換精確時長。
+            arm(Math.max(1200, Math.round(bytes.length / 44.1) + 400));
+
+            try {
+                live2dModel.speak(url, { volume: playbackVolume });  // 只負責播放＋對嘴
+            } catch (err) {
+                console.error('speak() 例外:', err);
+                finish();
+                return;
+            }
+
+            getDecodeCtx().decodeAudioData(bytes.buffer.slice(0))
+                .then((buf) => arm(buf.duration * 1000 + 400))
+                .catch(() => {});
         }
 
-        async function sendMessage() {
+        function stopAllAudio() {
+            resetAudioQueue();
+            try { if (live2dModel && typeof live2dModel.stopSpeaking === 'function') live2dModel.stopSpeaking(); } catch (e) {}
+            if (currentAudioUrl) { URL.revokeObjectURL(currentAudioUrl); currentAudioUrl = null; }
+        }
+
+        // 喚醒被瀏覽器 autoplay 政策擋住的音訊環境（@pixi/sound 的 AudioContext）。
+        // 冷啟動時 AudioContext 預設是 suspended，不喚醒的話第一句話沒聲音、得靠
+        // Ctrl+R 重載才會解鎖。resume() 必須在使用者手勢的呼叫堆疊內執行才有效，
+        // 所以由送訊息／首次互動觸發。
+        function resumeAudioContext() {
+            try {
+                const sc = window.PIXI && PIXI.sound && PIXI.sound.context;
+                const ctx = sc && (sc.audioContext || sc._ctx ||
+                                   (typeof sc.createBufferSource === 'function' ? sc : null));
+                if (!ctx) return;
+                if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+                    ctx.resume().catch(() => {});
+                }
+                // 關鍵：光 resume() 不足以解鎖。第一次回覆的語音是點擊後 2-3 秒才
+                // 非同步播放，已離開手勢的呼叫堆疊，會被自動播放政策擋成靜音（整段
+                // 第一次回覆沒聲音）。在「手勢當下」播一段 1-frame 無聲 buffer 走同一
+                // 個 WebAudio context，就能真正解鎖，之後的非同步播放才會有聲音。
+                const src = ctx.createBufferSource();
+                src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+                src.connect(ctx.destination);
+                src.start(0);
+            } catch (e) {}
+        }
+
+        // 備援：任何第一次互動都嘗試解鎖一次（涵蓋之後的麥克風按鈕等入口）。
+        function unlockAudioOnce() {
+            resumeAudioContext();
+            window.removeEventListener('pointerdown', unlockAudioOnce);
+            window.removeEventListener('keydown', unlockAudioOnce);
+        }
+        window.addEventListener('pointerdown', unlockAudioOnce);
+        window.addEventListener('keydown', unlockAudioOnce);
+
+        // ── 麥克風（push-to-talk）─────────────────────────────────────
+        // 點一下開始錄音、再點一下結束並把整段錄音以 binary 送給後端做 STT。
+        let mediaRecorder = null;
+        let mediaStream = null;
+        let recordedChunks = [];
+        let recording = false;
+
+        async function toggleMic() {
+            if (recording) { stopRecording(); return; }
+            await startRecording();
+        }
+
+        async function startRecording() {
+            if (!wsReady) {
+                dialogBox.style.display = 'block';
+                dialogBox.innerText = '連線中…請確認後端有在執行';
+                return;
+            }
+            resumeAudioContext();  // 趁點擊手勢順便解鎖播放用的音訊環境
+            // 一開口就打斷她：停掉正在播的語音，並取消後端還在跑的那一輪。
+            sendInterrupt();       // 先算「聽到第幾段」再停播放
+            stopAllAudio();
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (e) {
+                console.error('麥克風存取失敗:', e);
+                dialogBox.style.display = 'block';
+                dialogBox.innerText = '拿不到麥克風，請確認系統/應用程式的麥克風權限。';
+                return;
+            }
+            recordedChunks = [];
+            mediaRecorder = new MediaRecorder(mediaStream);
+            mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
+            mediaRecorder.onstop = async () => {
+                stopTracks();
+                const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+                recordedChunks = [];
+                sendUtterance(blob);
+            };
+            mediaRecorder.start();
+            recording = true;
+            micBtn.classList.add('recording');
+            micBtn.textContent = '⏺';
+        }
+
+        function stopRecording() {
+            recording = false;
+            micBtn.classList.remove('recording');
+            micBtn.textContent = '🎤';
+            try { if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop(); } catch (e) {}
+        }
+
+        function stopTracks() {
+            if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+        }
+
+        // 送出一段完整語音（webm blob）給後端做 STT。push-to-talk 與免持 VAD 共用。
+        async function sendUtterance(blob, cont = false) {
+            if (!blob || blob.size === 0 || !wsReady) {
+                if (cont) { _contCapture = false; pumpAudio(); }
+                return;
+            }
+            const buf = await blob.arrayBuffer();
+            _utterIsCont.push(cont);
+            if (cont) {
+                // 補話：不取消、不清畫面，告訴後端「其實你一段都還沒被聽到」，由後端決定合併。
+                try { ws.send(JSON.stringify({ type: 'heard', heard: _heardSegments() })); } catch (e) {}
+                ws.send(buf);
+                return;
+            }
+            stopAllAudio();          // 新的一句話取代還在播的回覆
+            _awaitingResponse = true;
+            awaitingFirstChunk = true;
+            dialogBox.style.display = 'block';
+            dialogBox.innerText = '辨識中...';
+            ws.send(buf);  // binary frame = 一段完整語音
+        }
+
+        // ── 免持模式（開放麥克風 + 能量門檻 VAD）────────────────────────
+        // 純 JS 能量 VAD（Web Audio 算 RMS + 連續命中/漏失狀態機），零外部資產。
+        // 用 ScriptProcessor 直接抓原始 PCM 到環形緩衝，開口時把「偵測前的一小段」
+        // 也含進去（預錄），避免句首被切掉；說完把整段編成 WAV 送出。用耳機時麥克風
+        // 收不到 AI 的聲音，故允許「講話中插話打斷」（需要較多連續命中，避免誤打斷）。
+        let vadEnabled = false;
+        let vadStream = null, vadCtx = null, vadAnalyser = null, vadTimer = null;
+        let vadProc = null, vadSink = null;        // ScriptProcessor + 靜音輸出
+        let pcmRing = [], pcmRingLen = 0;           // 預錄環形緩衝（Float32 片段）
+        let capturing = false, capturedPcm = [];    // 目前這句收集到的樣本
+        let _vadState = 'idle', _vadHit = 0, _vadMiss = 0, _aiSpokeUntil = 0;
+        // 送出語音後 AI 要花幾秒生成才開始播；這段不「自動」打斷（避免話尾/雜音取消
+        // 掉回覆），但仍允許你「刻意、明顯地」插話（bargeHits 比一般 hits 高）。
+        let _awaitingResponse = false;
+        const _vadBuf = new Float32Array(1024);
+
+        // 可在 Console 即時調。prerollMs：句首往前多含多少毫秒；bargeHits：AI 回覆中
+        // 要連續幾幀才算「刻意插話打斷」（比一般 hits 高，避免雜音誤打斷）。
+        // misses：連續幾幀（每幀 32ms）低於門檻算「講完」。自由對話 Phase 2 起有「補話
+        // 合併」兜底，所以縮短到 14（約 450ms），自然停頓更快送出。
+        // contHits：她還在想、還沒出聲時你又開口（補話）所需的連續幀數，比 hits 略高防雜音。
+        // pauseMisses：講話中停頓多久算「句中停頓」（可插附和聲），須小於 misses。
+        // backchannel / liveCaption：附和聲、即時字幕（預設關，附和聲需戴耳機）。
+        const vadCfg = { threshold: 0.006, hits: 2, misses: 14, graceMs: 400, prerollMs: 300,
+                         bargeIn: false, bargeHits: 5,
+                         contHits: 4, contMinTicks: 8, pauseMisses: 9,
+                         backchannel: false, liveCaption: false, partialMs: 1200 };
+        window.vadTune = (o = {}) => { Object.assign(vadCfg, o); console.log('vadCfg=', JSON.stringify(vadCfg)); };
+
+        function _aiSpeaking() { return playing || audioQueue.length > 0; }
+
+        // 把收集的 Float32 樣本編成 16-bit PCM WAV（後端 faster-whisper 會自行重取樣）。
+        function _encodeWav(chunks, sampleRate) {
+            let n = 0; for (const c of chunks) n += c.length;
+            const buf = new ArrayBuffer(44 + n * 2), view = new DataView(buf);
+            const wr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+            wr(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); wr(8, 'WAVE');
+            wr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+            view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+            wr(36, 'data'); view.setUint32(40, n * 2, true);
+            let o = 44;
+            for (const c of chunks) for (let i = 0; i < c.length; i++) {
+                const s = Math.max(-1, Math.min(1, c[i]));
+                view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true); o += 2;
+            }
+            return new Blob([buf], { type: 'audio/wav' });
+        }
+
+        function _vadRms() {
+            vadAnalyser.getFloatTimeDomainData(_vadBuf);
+            let s = 0;
+            for (let i = 0; i < _vadBuf.length; i++) s += _vadBuf[i] * _vadBuf[i];
+            return Math.sqrt(s / _vadBuf.length);
+        }
+
+        function _vadTick() {
+            if (!vadEnabled || !vadAnalyser) return;
+            const now = performance.now();
+            if (_aiSpeaking()) _aiSpokeUntil = now + vadCfg.graceMs;  // 說話中持續延後
+            const rms = _vadRms();
+            // 診斷：每 2 秒記一次這段時間的最大音量與狀態（看雜音底噪、是否被「她在講」擋住）
+            if (rms > _lvlMax) _lvlMax = rms;
+            if (now - _lvlAt >= 2000) {
+                const aud = _aiSpeaking() || now < _aiSpokeUntil;
+                console.log('[vad] level max=' + _lvlMax.toFixed(4) + ' thr=' + vadCfg.threshold.toFixed(4)
+                    + ' state=' + _vadState + ' audible=' + aud + ' await=' + _awaitingResponse
+                    + ' cont=' + _contCapture + ' q=' + audioQueue.length + ' play=' + playing);
+                _lvlMax = 0; _lvlAt = now;
+            }
+            if (_vadState === 'idle') {
+                // 「她聽得到的聲音」才是自我打斷的來源。預設半雙工：她出聲期間不偵測，
+                // 避免安靜麥克風下的雜音/呼吸誤觸發、把正在播的語音切掉。想要「講話中
+                // 插話打斷」可開 bargeIn（需戴耳機），屆時要連續 bargeHits 幀才算插話。
+                const audible = _aiSpeaking() || now < _aiSpokeUntil;
+                if (audible && !vadCfg.bargeIn) { _vadHit = 0; return; }
+                // 她還在想（已送出、尚未出聲）時你又開口 = 補話：照常收音，但不取消她
+                // 那一輪（見 _onSpeechStart）；辨識有內容後端才合併重答，雜音不影響。
+                // 插話和平常用同一個音量門檻（跟著靈敏度滑桿）。原本插話另設 0.03（約 5 倍），
+                // 是怕喇叭外放被麥克風收到而自我打斷；實測用耳機時麥克風幾乎收不到她（~0.0001），
+                // 高門檻反而讓正常音量（0.015–0.05）插不進去。用喇叭會誤觸發的話，請戴耳機。
+                const thr = vadCfg.threshold;
+                const need = audible ? vadCfg.bargeHits
+                           : (_awaitingResponse ? vadCfg.contHits : vadCfg.hits);
+                if (rms >= thr) { if (++_vadHit >= need) { _vadHit = 0; _onSpeechStart(); } }
+                else _vadHit = 0;
+            } else { // speaking
+                if (rms >= vadCfg.threshold) { _vadMiss = 0; _pauseSent = false; _voicedTicks++; }
+                else {
+                    ++_vadMiss;
+                    // 句中停頓：講了一陣子、停一下但還沒講完 → 讓後端決定要不要附和
+                    if (vadCfg.backchannel && !_pauseSent && _vadMiss === vadCfg.pauseMisses) {
+                        _pauseSent = true;
+                        const speech_ms = Math.round(now - _speechStartAt);
+                        try { ws.send(JSON.stringify({ type: 'user_pause', speech_ms })); } catch (e) {}
+                    }
+                    if (_vadMiss >= vadCfg.misses) { _vadMiss = 0; _onSpeechEnd(); }
+                }
+            }
+        }
+
+        // 即時字幕：講話中每隔 partialMs 把「目前為止」的錄音送去辨識（前綴 PART，
+        // 後端忙時會自動略過，不會拖慢最後那次正式辨識）。超過 20 秒就不再送。
+        let _speechStartAt = 0, _pauseSent = false, _partialTimer = null;
+        // 補話（她還在想、還沒出聲時你開口）：_contCapture 期間壓住她的語音不播，
+        // _utterIsCont 依送出順序記每段語音是不是補話，用來對應回來的 transcript。
+        let _contCapture = false, _voicedTicks = 0;
+        let _lvlMax = 0, _lvlAt = 0;  // 診斷用音量紀錄
+        const _utterIsCont = [];
+        const PARTIAL_MAGIC = new TextEncoder().encode('PART');
+
+        async function _sendPartial() {
+            if (!capturing || !vadCtx || !wsReady) return;
+            let n = 0; for (const c of capturedPcm) n += c.length;
+            if (n === 0 || n > vadCtx.sampleRate * 20) return;
+            const wav = await _encodeWav(capturedPcm.slice(), vadCtx.sampleRate).arrayBuffer();
+            const frame = new Uint8Array(PARTIAL_MAGIC.length + wav.byteLength);
+            frame.set(PARTIAL_MAGIC, 0);
+            frame.set(new Uint8Array(wav), PARTIAL_MAGIC.length);
+            try { ws.send(frame.buffer); } catch (e) {}
+        }
+
+        function _startPartials() {
+            _stopPartials();
+            if (vadCfg.liveCaption) _partialTimer = setInterval(_sendPartial, vadCfg.partialMs);
+        }
+        function _stopPartials() { if (_partialTimer) { clearInterval(_partialTimer); _partialTimer = null; } }
+
+        // 告訴後端前端開了哪些功能（開了附和聲就讓後端先把那幾句合成好）
+        function sendFeatureConfig() {
+            if (!wsReady) return;
+            try { ws.send(JSON.stringify({ type: 'config', backchannel: !!vadCfg.backchannel })); } catch (e) {}
+        }
+
+        function _onSpeechStart() {
+            _vadState = 'speaking';
+            _voicedTicks = vadCfg.hits;
+            if (_awaitingResponse && _heardSegments() === 0) {
+                // 她還在想、還沒出聲：當補話。不取消後端那一輪（雜音不能把回答殺掉），
+                // 只先壓住她的語音，等辨識結果再說。
+                _contCapture = true;
+                console.log('[vad] 開始說話（補話）');
+            } else {
+                console.log('[vad] 開始說話 → 打斷');
+                sendInterrupt();                              // 取消後端該輪（附上聽到第幾段）
+                stopAllAudio();                               // 打斷 AI 播放
+                _awaitingResponse = false;                    // 新的一句，解除上一輪等待
+            }
+            capturedPcm = pcmRing;                            // 種入預錄（偵測前的一小段）
+            pcmRing = []; pcmRingLen = 0;
+            capturing = true;
+            _speechStartAt = performance.now(); _pauseSent = false;
+            _startPartials();
+        }
+
+        function _onSpeechEnd() {
+            _vadState = 'idle';
+            _awaitingResponse = true;  // 生成期間仍可補話（contHits），後端會合併
+            console.log('[vad] 說完 → 送出');
+            _stopPartials();
+            capturing = false;
+            const pcm = capturedPcm; capturedPcm = [];
+            const cont = _contCapture;
+            if (cont && _voicedTicks < vadCfg.contMinTicks) {
+                // 補話太短（約 <250ms 有聲）多半是雜音，不送辨識，她照常講。
+                console.log('[vad] 補話太短，當雜音略過');
+                _contCapture = false;
+                pumpAudio();
+                return;
+            }
+            if (pcm.length && vadCtx) sendUtterance(_encodeWav(pcm, vadCtx.sampleRate), cont);
+            else if (cont) { _contCapture = false; pumpAudio(); }
+        }
+
+        async function enableOpenMic() {
+            if (vadEnabled) return;
+            if (!wsReady) { dialogBox.style.display = 'block'; dialogBox.innerText = '連線中…請確認後端有在執行'; return; }
+            resumeAudioContext();
+            try {
+                // 刻意關閉 echoCancellation：它在開麥克風期間會把 Chromium 切到通訊
+                // 音訊模式，壓掉/改路由 WebAudio 的播放輸出，導致回覆合成完卻沒聲音
+                // （push-to-talk 沒事，是因為它播放前已關麥克風）。用耳機也不需要回音
+                // 消除；半雙工已避免 AI 說話時自我打斷。
+                vadStream = await navigator.mediaDevices.getUserMedia({
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+                });
+            } catch (e) {
+                console.error('麥克風存取失敗:', e);
+                dialogBox.style.display = 'block';
+                dialogBox.innerText = '拿不到麥克風，請確認系統/應用程式的麥克風權限。';
+                return;
+            }
+            vadCtx = new (window.AudioContext || window.webkitAudioContext)();
+            vadAnalyser = vadCtx.createAnalyser();
+            vadAnalyser.fftSize = _vadBuf.length;
+            const src = vadCtx.createMediaStreamSource(vadStream);
+            src.connect(vadAnalyser);
+
+            // ScriptProcessor 抓原始 PCM：說話前進環形緩衝（預錄），說話中累積到
+            // capturedPcm。需連到 destination 才會運作，但不寫輸出、且經 gain=0，
+            // 所以不外放、不回授。
+            vadProc = vadCtx.createScriptProcessor(2048, 1, 1);
+            vadProc.onaudioprocess = (e) => {
+                const copy = new Float32Array(e.inputBuffer.getChannelData(0));
+                if (capturing) {
+                    capturedPcm.push(copy);
+                } else {
+                    const maxRing = Math.ceil((vadCfg.prerollMs / 1000) * vadCtx.sampleRate);
+                    pcmRing.push(copy); pcmRingLen += copy.length;
+                    while (pcmRing.length > 1 && pcmRingLen - pcmRing[0].length >= maxRing) pcmRingLen -= pcmRing.shift().length;
+                }
+            };
+            vadSink = vadCtx.createGain(); vadSink.gain.value = 0;
+            src.connect(vadProc); vadProc.connect(vadSink); vadSink.connect(vadCtx.destination);
+
+            capturing = false; capturedPcm = []; pcmRing = []; pcmRingLen = 0;
+            _vadState = 'idle'; _vadHit = 0; _vadMiss = 0;
+            vadEnabled = true;
+            vadBtn.classList.add('active');
+            dialogBox.style.display = 'block';
+            dialogBox.innerText = '免持模式開啟，直接說話即可（再按一次🎧關閉）';
+            vadTimer = setInterval(_vadTick, 32);  // setInterval 而非 rAF，背景也能跑
+        }
+
+        function disableOpenMic() {
+            vadEnabled = false;
+            if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
+            _stopPartials();
+            capturing = false; capturedPcm = []; pcmRing = []; pcmRingLen = 0;
+            if (vadProc) { try { vadProc.disconnect(); vadProc.onaudioprocess = null; } catch (e) {} vadProc = null; }
+            if (vadSink) { try { vadSink.disconnect(); } catch (e) {} vadSink = null; }
+            if (vadStream) { vadStream.getTracks().forEach(t => t.stop()); vadStream = null; }
+            if (vadCtx) { try { vadCtx.close(); } catch (e) {} vadCtx = null; }
+            vadAnalyser = null; _vadState = 'idle';
+            vadBtn.classList.remove('active');
+        }
+
+        function toggleOpenMic() { vadEnabled ? disableOpenMic() : enableOpenMic(); }
+
+        function sendMessage() {
             const text = inputField.value.trim();
             if (!text) return;
 
+            if (!wsReady) {
+                dialogBox.style.display = 'block';
+                dialogBox.innerText = '連線中…請確認後端有在執行';
+                return;
+            }
+
+            resumeAudioContext();  // 趁這次點擊/Enter 的手勢，先確保音訊環境已解鎖
             inputField.value = '';
             sendBtn.disabled = true;
             dialogBox.style.display = 'block';
-            dialogBox.innerText = "思考中...";
+            dialogBox.innerText = '思考中...';
 
-            try {
-                const response = await fetch('http://127.0.0.1:8000/chat', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: text })
-                });
-
-                if (!response.ok) {
-                    throw new Error(`伺服器錯誤 ${response.status}`);
-                }
-
-                const data = await response.json();
-
-                dialogBox.innerText = data.reply || "（沉默）";
-                triggerEmotionAction(data.emotion);
-
-                if (data.audio_base64 && live2dModel) {
-                    playWithLipSync(data.audio_base64).catch(e => {
-                        console.warn("語音播放失敗:", e);
-                    });
-                }
-
-            } catch (error) {
-                console.error("發送失敗:", error);
-                dialogBox.innerText = "連不上後端，請確認 server.py 有在執行。";
-            } finally {
-                sendBtn.disabled = false;
-            }
+            stopAllAudio();  // 開始新一輪，先清掉上一輪殘留的語音
+            _awaitingResponse = true;
+            awaitingFirstChunk = true;
+            ws.send(JSON.stringify({ type: 'text', text }));
         }
         
         function triggerEmotionAction(emotion) {
@@ -154,13 +909,13 @@
             
             switch(emotion) {
                 case "happy":
-                    live2dModel.expression("笑咪咪"); 
+                    live2dModel.expression("happy");
                     break;
                 case "sad":
-                    live2dModel.expression("眼泪");
+                    live2dModel.expression("sad");
                     break;
                 case "surprised":
-                    live2dModel.expression("眯眯眼");
+                    live2dModel.expression("surprised");
                     break;
                 default:
                     live2dModel.expression(); // 恢復預設
@@ -169,11 +924,106 @@
         }
 
         sendBtn.addEventListener('click', sendMessage);
+        micBtn.addEventListener('click', toggleMic);
+        vadBtn.addEventListener('click', toggleOpenMic);
+
+        // ── 設定面板（把 Console-only 的控制搬進 GUI，用 localStorage 記住）──
+        const SETTINGS_KEY = 'butler-settings';
+        const VAD_T_MIN = 0.004, VAD_T_MAX = 0.04;   // 靈敏度滑桿 ↔ VAD 門檻（反比）
+        const _sensToThreshold = (s) => VAD_T_MAX - s * (VAD_T_MAX - VAD_T_MIN);
+        const _thresholdToSens = (t) => (VAD_T_MAX - t) / (VAD_T_MAX - VAD_T_MIN);
+
+        function _loadSettings() {
+            try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) { return {}; }
+        }
+        function _saveSettings(patch) {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.assign(_loadSettings(), patch)));
+        }
+        // 開 App 就套用上次的設定（鏡頭在模型載入後由 applyCamera 生效）
+        (function applySavedSettings() {
+            const s = _loadSettings();
+            if (typeof s.volume === 'number') playbackVolume = s.volume;
+            if (typeof s.vadThreshold === 'number') vadCfg.threshold = s.vadThreshold;
+            if (typeof s.bargeIn === 'boolean') vadCfg.bargeIn = s.bargeIn;
+            if (typeof s.backchannel === 'boolean') vadCfg.backchannel = s.backchannel;
+            if (typeof s.liveCaption === 'boolean') vadCfg.liveCaption = s.liveCaption;
+            if (s.shape && SHAPES[s.shape]) currentShape = s.shape;
+            windowLocked = !!s.locked;
+            const sh = SHAPES[currentShape];
+            camera.y = sh.y;
+            const z = s['zoom_' + currentShape];
+            camera.zoom = (typeof z === 'number') ? z : sh.zoom;
+            // 套用到視窗（尺寸/鎖定）；鏡頭在模型載入後由 applyCamera 生效
+            _ipc('set-window-shape', { width: sh.w, height: sh.h });
+            _ipc('set-locked', windowLocked);
+        })();
+
+        // ⚙️ 開獨立設定視窗；🔓/🔒 鎖定切換。所有設定項目都在 settings.html，
+        // 前端類（音量/語音/鏡頭/形狀）透過 main 的 apply-setting 套用到這裡。
+        const settingsBtn = document.getElementById('settings-btn');
+        const lockBtn = document.getElementById('lock-btn');
+
+        settingsBtn.addEventListener('click', (e) => { e.stopPropagation(); _ipc('open-settings'); });
+
+        function _updateLockUI() { lockBtn.textContent = windowLocked ? '🔒' : '🔓'; lockBtn.classList.toggle('locked', windowLocked); }
+        lockBtn.addEventListener('click', (e) => { e.stopPropagation(); windowLocked = !windowLocked; _ipc('set-locked', windowLocked); _updateLockUI(); _saveSettings({ locked: windowLocked }); });
+        _updateLockUI();   // 反映載入時的鎖定狀態
+
+        // 設定視窗要目前的前端設定快照（開窗時填入控制項）
+        function _currentFESnapshot() {
+            return {
+                volume: playbackVolume,
+                handsfree: vadEnabled,
+                vadThreshold: vadCfg.threshold,
+                bargeIn: vadCfg.bargeIn,
+                backchannel: vadCfg.backchannel,
+                liveCaption: vadCfg.liveCaption,
+                zoom: camera.zoom,
+                shape: currentShape,
+            };
+        }
+        // 設定視窗改了某項前端設定 → 套用到桌寵並記住
+        function _applyFE(key, value) {
+            switch (key) {
+                case 'volume':
+                    playbackVolume = value; _saveSettings({ volume: value }); break;
+                case 'handsfree':
+                    if (value && !vadEnabled) enableOpenMic();
+                    else if (!value && vadEnabled) disableOpenMic();
+                    break;
+                case 'vadThreshold':
+                    vadCfg.threshold = value; _saveSettings({ vadThreshold: value }); break;
+                case 'bargeIn':
+                    vadCfg.bargeIn = value; _saveSettings({ bargeIn: value }); break;
+                case 'backchannel':
+                    vadCfg.backchannel = value; _saveSettings({ backchannel: value }); sendFeatureConfig(); break;
+                case 'liveCaption':
+                    vadCfg.liveCaption = value; _saveSettings({ liveCaption: value });
+                    if (!value) _stopPartials();
+                    break;
+                case 'zoom':
+                    camera.zoom = value; if (live2dModel) frameModel({ zoom: value });
+                    _saveSettings({ ['zoom_' + currentShape]: value }); break;
+                case 'shape':
+                    setShape(value); break;
+                case 'reset-cam': {
+                    const sh = SHAPES[currentShape];
+                    camera.zoom = sh.zoom; camera.y = sh.y;
+                    if (live2dModel) frameModel({ zoom: sh.zoom, x: 0.5, y: sh.y });
+                    _saveSettings({ ['zoom_' + currentShape]: sh.zoom }); break;
+                }
+            }
+        }
+        try {
+            const ipcR = require('electron').ipcRenderer;
+            ipcR.on('fe-request-snapshot', () => ipcR.send('fe-snapshot', _currentFESnapshot()));
+            ipcR.on('apply-setting', (_e, m) => _applyFE(m.key, m.value));
+        } catch (e) { /* 非 Electron 環境（純瀏覽器）忽略 */ }
         inputField.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') sendMessage();
         });
 
-        window.onload = init;
+        window.onload = () => { init(); connectWS(); };
     </script>
 </body>
 </html>

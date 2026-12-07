@@ -4,18 +4,27 @@
 
 ## 本地端環境
 
-- 本地端只需要 Ollama（LLM 與 VLM 推論），不需要額外管理 PyTorch/CUDA 環境。
-- TTS 已改為雲端語音克隆服務，語音合成不再佔用本地 VRAM。
+- 本地端需要 Ollama（LLM 與 VLM 推論），不需要額外管理 PyTorch/CUDA 環境。
+- TTS 採本地 CosyVoice2 微調語音（芙卡洛斯／芙寧娜聲線），跑在 WSL2 的 `cosyvoice` conda 環境，透過常駐 HTTP 服務對外提供；佔用約 2.4GB VRAM，與 Ollama `qwen2.5:7b` 可同時共用 16GB 顯卡。
 
 ## 系統架構
 
 採用本地與雲端混合的微服務架構，`services/` 下的 LLM、TTS、Vision 各自為可插拔的 provider 抽象層（`abc.ABC` 基底類別 + factory 依環境變數選擇實作）。
 
-### 語音合成（雲端）
+### 前端與 Live2D（Electron 桌寵）
 
-- 改接雲端語音克隆服務（廠商未定，先以 `BaseTTSProvider` + `CloudTTSProvider` 骨架保留擴充點）。
-- 候選方案：ElevenLabs / Azure Speech / PlayHT，皆支援聲音克隆與多語言。
-- provider 未實作時，TTS 快取層會優雅回傳 `None`，對話流程不中斷、只是沒有語音。
+- 前端為 Electron 視窗（`main.js` + `index.html`），透過 HTTP 呼叫後端 `/chat`。
+- Live2D 角色為芙寧娜，模型在 `model/Furina/`（VTS 版、檔名已 ASCII 正規化，`model3.json` 接了 happy/sad/surprised 三個表情）。
+- 渲染 runtime 是 **PixiJS v8 + `untitled-pixi-live2d-engine`（`live2d-engine.min.js`，底層為官方 Cubism 5 SDK）**。**不可換回 guansss 的 `pixi-live2d-display`**：芙寧娜模型有網格用到 20+ 個裁切遮罩，超過該庫寫死的 16 上限會渲染崩潰（`not supported mask count`）；此引擎會自動啟用 high-precision mask 才能顯示。
+- 對嘴用引擎的 `model.speak(blobURL)`（需 `pixi-sound.min.js`），會在正確時機驅動 `ParamMouthOpenY`；不要用自寫的每幀 `setParameterValueById`，會被 update 蓋掉。
+- 鏡頭與凝視是可即時調的參數：Console 可呼叫 `frameModel({zoom,x,y})` 與 `lookAt(nx,ny)`（凝視走 `focusController` 正規化座標，與視窗大小無關）。預設鏡頭為上半身特寫、凝視 (0,0) 正前方。
+
+### 語音合成（本地 CosyVoice2）
+
+- 使用微調完成的 `CosyVoice2-0.5B-fukalos-final` 模型（芙卡洛斯／芙寧娜聲線），以 zero-shot 方式合成。
+- 模型跑在 WSL2 的 `cosyvoice` conda 環境（PyTorch nightly，配合 RTX 5070 Ti），由 `tts_service/butler_tts_server.py`（純標準庫 `http.server`）常駐載入一次、對外提供 `POST /tts` 與 `GET /health`。
+- Windows 後端的 `CosyVoiceTTSProvider`（`TTS_PROVIDER=cosyvoice`）負責把回覆文字繁→簡（`tw2sp`）後 HTTP 呼叫該服務取回 WAV；`start.bat` 會自動先把 WSL 服務帶起來並健康檢查。
+- `CloudTTSProvider` 骨架保留，未實作時 TTS 快取層優雅回傳 `None`，對話流程不中斷、只是沒有語音；WSL 服務未啟動時亦同（provider 連線失敗回 `None`）。
 
 ### LLM 與記憶（混合）
 
@@ -37,7 +46,7 @@ VLM 延遲與資源開銷較高，僅作為最後手段。
 
 ### TTS 文字前處理
 
-LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字或中斷。文字進入 TTS 前須經過（`utils/text.py` 的 `preprocess_for_tts()`，雲端 TTS 同樣適用）：
+LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字或中斷。文字進入 TTS 前須經過（`utils/text.py` 的 `preprocess_for_tts()`）：
 
 - 英文轉中文拼音替換
 - 生僻字過濾
@@ -52,11 +61,12 @@ LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字�
 
 ## 待辦事項
 
-### 階段一：雲端 TTS 串接
+### 階段一：本地 CosyVoice2 TTS 串接
 
-- [ ] 決定雲端語音克隆廠商（ElevenLabs / Azure Speech / PlayHT）
-- [ ] 在 `CloudTTSProvider.synthesize()` 實作 API 呼叫，API key 透過環境變數管理
-- [ ] 準備聲音克隆所需的乾淨人聲樣本（不含歌唱、背景音樂或殘響）
+- [x] 微調 `CosyVoice2-0.5B-fukalos-final` 芙卡洛斯／芙寧娜聲線（詳見 `docs/PROJECT-NOTES.md` 第 1 章）
+- [x] WSL 常駐推論服務 `tts_service/butler_tts_server.py`（載入模型一次、`/tts` + `/health`）
+- [x] Windows 後端 `CosyVoiceTTSProvider`（繁→簡 + HTTP）串接、`start.bat` 自動啟動 WSL 服務
+- [x] 延遲優化：用 `add_zero_shot_spk` 於服務啟動時預快取 prompt 說話人（`SPK_ID="fukalos"`），合成走 `zero_shot_spk_id` 免去每次重算 prompt。單句從約 13-15s 降到約 2-5s（RTF ≈ 0.5-0.6）。註：此 fork 的 `prompt_wav` 吃「路徑」不是 tensor，`/health` 會回報 `spk_cache`。
 
 ### 階段二：LLM 邏輯與文字前處理
 
@@ -67,4 +77,9 @@ LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字�
 ### 階段三：多模態整合
 
 - [x] 實作 HTML DOM / 無障礙樹 / VLM 多層次擷取
-- [ ] 將 LLM 串流輸出接入文字切片器，再送入雲端 TTS 進行即時語音合成
+- [x] 將 LLM 串流輸出接入文字切片器，再送入 CosyVoice TTS 進行即時語音合成（`run_turn_streaming`：`chat_stream` → `_emotion_then_text` → `SentenceSegmenter` → 逐句 `TTSTaskQueue`，依序 emit `reply_chunk`/`audio`，支援 barge-in 取消）
+- [x] 自由對話（非回合制）Phase 0–4（`backend/conversation_manager.py`）：補話合併、閒置主動開口、插話後接著講/記錄被打斷、附和聲、即時字幕。程式與自動測試完成；實機確認免持問答、主動開口（12-02）、插話後從被打斷的時間點接著講（12-08）正常，附和聲／即時字幕**待實機驗收**、補話合併未專門實測（步驟見 `plan-freeform-conversation.md`）
+
+### 之後要做
+
+- [ ] 尋找更好的語音辨識（STT）模型：目前 faster-whisper `medium`（`.env` 的 `WHISPER_MODEL_SIZE`）太容易辨識錯，例如把「芙寧娜」聽成「芙西」，有時還輸出簡體字。新模型要走 `backend/services/stt/` 的 provider 抽象層接入；引入新工具前先和使用者確認。

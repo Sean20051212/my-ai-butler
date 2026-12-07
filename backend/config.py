@@ -14,6 +14,19 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 CHAT_MODEL      = os.getenv("CHAT_MODEL",      "qwen2.5:7b")
 VISION_MODEL    = os.getenv("VISION_MODEL",    "llava")
+# Higher temperature + frequency penalty make replies less canned/robotic.
+# Tune CHAT_TEMPERATURE up (livelier, riskier) or down (safer) to taste.
+CHAT_TEMPERATURE = float(os.getenv("CHAT_TEMPERATURE", "0.7"))
+
+# --- Cloud LLM (LLM_PROVIDER=cloud) ---
+# Any OpenAI-compatible endpoint: OpenAI / DeepSeek / OpenRouter / Groq / Qwen …
+# Sends conversation to an external service — needs internet, costs money,
+# and is no longer local/private.
+# .strip() so a stray space in .env (e.g. a trailing space after the URL)
+# doesn't produce a malformed request.
+CLOUD_API_KEY  = os.getenv("CLOUD_API_KEY",  "").strip()
+CLOUD_BASE_URL = os.getenv("CLOUD_BASE_URL", "https://api.openai.com/v1").strip()
+CLOUD_MODEL    = os.getenv("CLOUD_MODEL",    "gpt-4o-mini").strip()
 
 # --- Vision (on-demand perception) ---
 # CDP endpoint of the user's browser for DOM-based perception (highest
@@ -24,6 +37,21 @@ VISION_CACHE_TTL = float(os.getenv("VISION_CACHE_TTL", "5"))
 
 # --- TTS ---
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "cloud")
+# CosyVoice2 fukalos inference server (runs in WSL cosyvoice conda env).
+COSYVOICE_TTS_URL = os.getenv("COSYVOICE_TTS_URL", "http://localhost:9880/tts")
+
+# --- STT (speech-to-text, voice input) ---
+STT_PROVIDER = os.getenv("STT_PROVIDER", "whisper")
+# faster-whisper runs on the CPU by default to stay off the already-tight GPU
+# (CosyVoice2 + Ollama). int8 keeps the small model fast enough for short clips.
+WHISPER_MODEL_SIZE   = os.getenv("WHISPER_MODEL_SIZE",   "small")
+WHISPER_DEVICE       = os.getenv("WHISPER_DEVICE",       "cpu")
+WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+# Transcription language. "zh" for the Chinese-primary butler; "" = auto-detect.
+WHISPER_LANGUAGE     = os.getenv("WHISPER_LANGUAGE",     "zh")
+# Biases the decoder toward these words (proper nouns whisper otherwise mangles,
+# e.g. the name 芙寧娜). Treated as prior context; keep it short. "" disables.
+WHISPER_INITIAL_PROMPT = os.getenv("WHISPER_INITIAL_PROMPT", "芙寧娜、芙卡洛斯")
 
 # --- Audio cache ---
 AUDIO_CACHE_DIR = Path(os.getenv("AUDIO_CACHE_DIR", str(PROJECT_DIR / "cache" / "audio")))

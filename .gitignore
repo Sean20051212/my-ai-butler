@@ -24,12 +24,21 @@ SoVITS_weights/
 GPT_weights/
 pretrained_models/
 
+# Live2D 模型資產（大型二進位，如 91MB 的 .moc3；本機保留、另行取得，不進 repo）
+model/
+
 # 向量資料庫（ChromaDB / FAISS）
 chroma_db/
 data/chroma/
 *.faiss
 *.index
 db/
+
+# 長期記憶 vault（個人資料、對話紀錄，不進版控）
+memory_vault/
+
+# 執行期設定（GUI 設定面板寫入，個人偏好，不進版控）
+data/settings.json
 
 # Audio cache (generated at runtime)
 cache/audio/*.wav
@@ -59,3 +68,8 @@ Thumbs.db
 
 # Claude Code 本機設定
 .claude/
+
+
+references/*
+# 執行時診斷 log（前端 Console 等）
+logs/

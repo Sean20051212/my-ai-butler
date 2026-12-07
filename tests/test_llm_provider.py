@@ -23,6 +23,8 @@ def test_factory_unknown_provider_raises(monkeypatch):
     assert "does-not-exist" in str(exc.value)
 
 
-def test_cloud_provider_chat_not_implemented():
-    with pytest.raises(NotImplementedError):
-        CloudLLMProvider().chat([])
+def test_cloud_provider_requires_api_key():
+    # An external model with no key fails with a clear message instead of a
+    # confusing auth error deep in the SDK.
+    with pytest.raises(ValueError, match="金鑰"):
+        CloudLLMProvider(api_key="").chat([])

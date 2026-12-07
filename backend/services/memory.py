@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import requests
 
+from backend import runtime_config
 from backend.config import (
     CHROMA_DB_PATH,
     EMBED_MODEL,
@@ -73,7 +74,7 @@ class MemoryService:
 
     def query(self, text: str, n_results: int = 3) -> str:
         """Return the top *n_results* relevant chunks as a formatted string."""
-        if not self.enabled or self._col.count() == 0:
+        if not self.enabled or not runtime_config.get("memory_enabled") or self._col.count() == 0:
             return ""
         try:
             embedding = self._embed(text)
@@ -104,7 +105,7 @@ class MemoryService:
         state:     "CharacterState",
     ) -> None:
         """Append a conversation entry to today's memory file and re-index it."""
-        if not self.enabled:
+        if not self.enabled or not runtime_config.get("memory_enabled"):
             return
         try:
             memory_dir = self.vault / "AI-Butler-Memory"
@@ -117,7 +118,7 @@ class MemoryService:
             entry = (
                 f"\n## {timestamp} — {emotion}\n"
                 f"**你說：** {user_msg}\n"
-                f"**八千代：** {reply}\n"
+                f"**芙寧娜：** {reply}\n"
                 f"*[trust: {state.trust_level} | "
                 f"stress: {state.stress_level} | "
                 f"energy: {state.energy_level}]*\n"
@@ -190,7 +191,10 @@ class MemoryService:
     def _embed(self, text: str) -> list[float]:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/embed",
-            json={"model": EMBED_MODEL, "input": text},
+            # keep_alive keeps the tiny (~323MB) embed model resident so memory
+            # queries don't pay a ~1.5s cold reload each turn (which showed up as
+            # a slow "準備" step). Cheap to keep warm.
+            json={"model": EMBED_MODEL, "input": text, "keep_alive": "30m"},
             timeout=30,
         )
         resp.raise_for_status()

@@ -1,0 +1,137 @@
+"""Mutable runtime settings, persisted to data/settings.json.
+
+Lets the GUI change the brain (local Ollama ↔ one of several saved external
+models) and toggle memory *without* a restart. The JSON file is the runtime
+override layer on top of .env; API keys live here (local, gitignored).
+"""
+
+import json
+import threading
+from urllib.parse import urlparse
+
+from backend.config import (
+    CHAT_MODEL,
+    CLOUD_API_KEY,
+    CLOUD_BASE_URL,
+    CLOUD_MODEL,
+    LLM_PROVIDER,
+    OBSIDIAN_VAULT_PATH,
+    PROJECT_DIR,
+)
+
+_PATH = PROJECT_DIR / "data" / "settings.json"
+_lock = threading.Lock()
+
+_DEFAULTS = {
+    "llm_provider":   LLM_PROVIDER,             # "ollama" | "cloud"
+    "chat_model":     CHAT_MODEL,               # local (Ollama) model
+    "active_cloud":   "",                       # name of the selected external model
+    "cloud_providers": [],                      # [{name, base_url, model, api_key}]
+    "memory_enabled": bool(OBSIDIAN_VAULT_PATH),
+    "proactive_enabled": True,                  # she may start a topic when idle
+}
+
+_settings = dict(_DEFAULTS)
+
+
+def _name_from_url(url: str) -> str:
+    host = (urlparse(url).hostname or "").split(".")
+    parts = [p for p in host if p not in ("api", "www", "com", "cn", "ai", "net", "org", "io", "v1")]
+    return parts[-1] if parts else "cloud"
+
+
+def _seed_from_env() -> None:
+    """If no external models saved yet but .env has a cloud key, seed one."""
+    if not _settings["cloud_providers"] and CLOUD_API_KEY:
+        name = _name_from_url(CLOUD_BASE_URL)
+        _settings["cloud_providers"] = [{
+            "name": name, "base_url": CLOUD_BASE_URL,
+            "model": CLOUD_MODEL, "api_key": CLOUD_API_KEY,
+        }]
+        if not _settings["active_cloud"]:
+            _settings["active_cloud"] = name
+
+
+def _save() -> None:
+    try:
+        _PATH.parent.mkdir(parents=True, exist_ok=True)
+        _PATH.write_text(json.dumps(_settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:  # pragma: no cover
+        print(f"settings save error: {exc}")
+
+
+def _load() -> None:
+    global _settings
+    try:
+        if _PATH.exists():
+            data = json.loads(_PATH.read_text(encoding="utf-8"))
+            _settings = {**_DEFAULTS, **{k: v for k, v in data.items() if k in _DEFAULTS}}
+    except Exception as exc:  # pragma: no cover
+        print(f"settings load error: {exc}")
+    _seed_from_env()
+
+
+_load()
+
+
+# --- reads --------------------------------------------------------------------
+
+def get(key: str):
+    return _settings.get(key)
+
+
+def active_cloud_provider() -> dict | None:
+    """The currently selected external model config (dict), or None."""
+    provs = _settings.get("cloud_providers", [])
+    for p in provs:
+        if p.get("name") == _settings.get("active_cloud"):
+            return p
+    return provs[0] if provs else None
+
+
+def public_settings() -> dict:
+    """Settings safe to send to the frontend — API keys masked out."""
+    s = dict(_settings)
+    s["cloud_providers"] = [
+        {"name": p["name"], "base_url": p["base_url"], "model": p["model"],
+         "has_key": bool(p.get("api_key"))}
+        for p in _settings.get("cloud_providers", [])
+    ]
+    return s
+
+
+# --- writes -------------------------------------------------------------------
+
+def update(patch: dict) -> dict:
+    """Apply and persist a partial update of the top-level scalar keys."""
+    allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled", "proactive_enabled")
+    with _lock:
+        for k, v in patch.items():
+            if k in allowed and v is not None:
+                _settings[k] = v
+        _save()
+    return public_settings()
+
+
+def add_cloud_provider(name: str, base_url: str, model: str, api_key: str) -> dict:
+    """Add (or replace by name) an external model, and select it."""
+    with _lock:
+        provs = [p for p in _settings["cloud_providers"] if p.get("name") != name]
+        provs.append({"name": name, "base_url": base_url.strip(),
+                      "model": model.strip(), "api_key": api_key.strip()})
+        _settings["cloud_providers"] = provs
+        _settings["active_cloud"] = name
+        _save()
+    return public_settings()
+
+
+def remove_cloud_provider(name: str) -> dict:
+    with _lock:
+        _settings["cloud_providers"] = [
+            p for p in _settings["cloud_providers"] if p.get("name") != name
+        ]
+        if _settings.get("active_cloud") == name:
+            provs = _settings["cloud_providers"]
+            _settings["active_cloud"] = provs[0]["name"] if provs else ""
+        _save()
+    return public_settings()

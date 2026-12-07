@@ -78,7 +78,7 @@ LLM 輸出包含過長段落、英文或特殊符號時，會造成 TTS 漏字�
 
 - [x] 實作 HTML DOM / 無障礙樹 / VLM 多層次擷取
 - [x] 將 LLM 串流輸出接入文字切片器，再送入 CosyVoice TTS 進行即時語音合成（`run_turn_streaming`：`chat_stream` → `_emotion_then_text` → `SentenceSegmenter` → 逐句 `TTSTaskQueue`，依序 emit `reply_chunk`/`audio`，支援 barge-in 取消）
-- [x] 自由對話（非回合制）Phase 0–4（`backend/conversation_manager.py`）：補話合併、閒置主動開口、插話後接著講/記錄被打斷、附和聲、即時字幕。程式與自動測試完成；2026-12-02 實機確認免持問答、主動開口正常，插話接著講／附和聲／即時字幕**待實機驗收**（步驟見 `plan-freeform-conversation.md`）
+- [x] 自由對話（非回合制）Phase 0–4（`backend/conversation_manager.py`）：補話合併、閒置主動開口、插話後接著講/記錄被打斷、附和聲、即時字幕。程式與自動測試完成；實機確認免持問答、主動開口（12-02）、插話後從被打斷的時間點接著講（12-08）正常，附和聲／即時字幕**待實機驗收**、補話合併未專門實測（步驟見 `plan-freeform-conversation.md`）
 
 ### 之後要做
 

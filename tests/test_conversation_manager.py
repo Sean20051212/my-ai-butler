@@ -370,6 +370,53 @@ async def test_real_utterance_after_turn_ended_rewrites_history():
 
 
 @pytest.mark.asyncio
+async def test_resume_replays_frontend_audio_and_synthesizes_only_the_rest():
+    # Interrupted mid-sentence 2 of 3; the frontend still holds sentence 2's
+    # audio (and nothing after it), so only sentence 3 is synthesized again.
+    spoken = []
+
+    async def speak(sentences, emit, register_queue):
+        spoken.append(list(sentences))
+        await emit({"type": "audio", "seq": 0, "base64": "QQ=="})
+        await emit({"type": "turn_end"})
+
+    mgr, emitted = _make(_speaking_turn, speak=speak)
+    await mgr.handle_user_text("講個故事")
+    await _settle()
+    await mgr.interrupt(heard=2, audible=True, resume_from=1, buffered=1)
+    emitted.clear()
+    await mgr.handle_user_text("嗯")
+    await _settle()
+    assert spoken == [["第三句。"]]
+    kinds = [(m["type"], m.get("text"), m.get("count"), m.get("seq")) for m in emitted]
+    assert ("reply_chunk", "第二句。", None, None) in kinds
+    assert ("resume_local", None, 1, None) in kinds
+    assert ("audio", None, None, 1) in kinds  # shifted after the local segment
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_resume_entirely_from_frontend_audio_needs_no_tts():
+    state = _HistState()
+    spoken = []
+
+    async def speak(sentences, emit, register_queue):
+        spoken.append(sentences)
+
+    mgr, emitted = _make(_finished_turn(state), state=state, speak=speak)
+    await mgr.handle_user_text("幾點了")
+    await _settle()
+    await mgr.interrupt(heard=1, audible=True, resume_from=0, buffered=2)
+    emitted.clear()
+    await mgr.handle_user_text("嗯")
+    await _settle()
+    assert spoken == []
+    assert [m["type"] for m in emitted] == ["reply_chunk", "reply_chunk", "resume_local", "turn_end"]
+    assert len(state.chat_history) == 2
+    mgr.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_speaking_after_she_finished_playing_is_not_an_interruption():
     state = _HistState()
     spoken = []

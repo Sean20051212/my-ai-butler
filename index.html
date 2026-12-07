@@ -308,6 +308,20 @@
                     dialogBox.style.display = 'block';
                     dialogBox.innerText = '……';
                     break;
+                case 'resume_local': {           // 只說了「嗯」：從被打斷的時間點接著播
+                    const snap = _resumeSnap; _resumeSnap = null;
+                    resetAudioQueue();
+                    const count = msg.count || 0;
+                    for (let i = 0; i < count; i++) {
+                        let b64 = snap ? snap.segments[i] : null;   // 缺的段當靜音，序號才不會卡住
+                        if (i === 0 && b64 && snap.offset > 0) b64 = _sliceWavBase64(b64, snap.offset);
+                        audioQueue.push({ seq: i, base64: b64 || null });
+                    }
+                    console.log('[audio] 接著播 ' + count + ' 段，第一段從 '
+                        + (snap ? snap.offset.toFixed(2) : '?') + 's 開始' + (snap ? '' : '（沒有存檔，略過）'));
+                    pumpAudio();
+                    break;
+                }
                 case 'partial_transcript':       // 即時字幕：你還在講，先顯示聽到的
                     if (capturing && msg.text) {
                         dialogBox.style.display = 'block';
@@ -329,7 +343,61 @@
             const heard = _heardSegments();
             // audible：她還在播（後端可能早就送完、以為這輪結束了），讓後端知道這是插話。
             const audible = _aiSpeaking();
-            try { ws.send(JSON.stringify({ type: 'interrupt', heard, audible })); } catch (e) {}
+            const msg = { type: 'interrupt', heard, audible };
+            _resumeSnap = audible ? _snapshotPlayback() : null;
+            if (_resumeSnap) { msg.resume_from = _resumeSnap.from; msg.buffered = _resumeSnap.segments.length; }
+            try { ws.send(JSON.stringify(msg)); } catch (e) {}
+        }
+
+        // 被打斷時把「播到哪」存起來：正在播的那段 + 播了幾秒，以及佇列裡還沒播的段。
+        // 你只說「嗯」時後端送 resume_local，就從同一個時間點接著播（不重新合成）。
+        // 往回退 RESUME_BACKUP_SEC，讓接回來時不會從半個字開始。
+        const RESUME_BACKUP_SEC = 0.3;
+        let _resumeSnap = null, _curSeg = null;
+        function _snapshotPlayback() {
+            const segments = [];
+            let offset = 0;
+            if (playing && _curSeg) {
+                segments.push(_curSeg.base64);
+                offset = Math.max(0, (performance.now() - _curSeg.startedAt) / 1000 - RESUME_BACKUP_SEC);
+            }
+            let seq = expectedSeq + (playing ? 1 : 0);
+            for (const item of audioQueue) {      // 佇列依 seq 排序；只收連號的
+                if (item.seq !== seq) break;
+                segments.push(item.base64); seq++;
+            }
+            return segments.length ? { from: expectedSeq, segments, offset } : null;
+        }
+
+        // 從 sec 秒處切掉 WAV 前段（PCM，照 blockAlign 對齊），回傳新的 base64；播完了回 null。
+        function _sliceWavBase64(b64, sec) {
+            try {
+                const bin = atob(b64), bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const view = new DataView(bytes.buffer);
+                const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+                let off = 12, fmt = -1, data = -1;
+                while (off + 8 <= bytes.length) {
+                    const id = tag(off), size = view.getUint32(off + 4, true);
+                    if (id === 'fmt ') fmt = off;
+                    if (id === 'data') { data = off; break; }
+                    off += 8 + size + (size % 2);
+                }
+                if (fmt < 0 || data < 0) return b64;
+                const byteRate = view.getUint32(fmt + 16, true), align = view.getUint16(fmt + 20, true) || 1;
+                const dataStart = data + 8, dataSize = Math.min(view.getUint32(data + 4, true), bytes.length - dataStart);
+                const cut = Math.floor(sec * byteRate / align) * align;
+                if (cut >= dataSize - byteRate * 0.1) return null;     // 剩不到 0.1 秒：當作播完了
+                const out = new Uint8Array(dataStart + dataSize - cut);
+                out.set(bytes.subarray(0, dataStart), 0);
+                out.set(bytes.subarray(dataStart + cut, dataStart + dataSize), dataStart);
+                const ov = new DataView(out.buffer);
+                ov.setUint32(4, out.length - 8, true);
+                ov.setUint32(data + 4, dataSize - cut, true);
+                let str = '';
+                for (let i = 0; i < out.length; i += 0x8000) str += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+                return btoa(str);
+            } catch (e) { console.warn('[audio] 切 WAV 失敗，整段重播:', e); return b64; }
         }
 
         // 附和聲不走語音佇列（不佔 seq、不影響回覆播放），直接用引擎播放並對嘴。
@@ -393,6 +461,7 @@
                 return;
             }
             playing = true;
+            _curSeg = { base64: next.base64, startedAt: performance.now() };
             let ctxState = '?';
             try { const sc = window.PIXI && PIXI.sound && PIXI.sound.context;
                   const c = sc && (sc.audioContext || sc._ctx); if (c) ctxState = c.state; } catch (e) {}

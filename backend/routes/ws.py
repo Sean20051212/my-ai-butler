@@ -53,6 +53,11 @@ stt_provider = get_stt_provider()
 PARTIAL_MAGIC = b"PART"
 
 
+def _nonneg_int(value):
+    """A non-negative int from a client message, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 @router.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     await ws.accept()
@@ -153,6 +158,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 await manager.interrupt(
                     heard if isinstance(heard, int) and heard >= 0 else None,
                     audible=data.get("audible") is True,
+                    resume_from=_nonneg_int(data.get("resume_from")),
+                    buffered=_nonneg_int(data.get("buffered")) or 0,
                 )
             elif mtype == "heard":
                 heard = data.get("heard")

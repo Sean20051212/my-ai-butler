@@ -214,14 +214,19 @@ class ConversationManager:
         if text:
             await self._respond(text)
 
-    async def interrupt(self, heard: int | None = None, audible: bool = False) -> None:
+    async def interrupt(self, heard: int | None = None, audible: bool = False,
+                        resume_from: int | None = None, buffered: int = 0) -> None:
         """The user started talking (or pressed the mic): stop speaking now.
 
         *heard* is how many reply segments the user has started hearing (sent by
         the frontend, which knows playback). ``None`` means unknown, in which
         case every segment already sent counts as heard. *audible* says the
-        frontend is still playing her reply.
+        frontend is still playing her reply. *resume_from* is the segment the
+        frontend stopped in (or would play next) and *buffered* how many
+        segments from there it still holds, so a resume can replay them locally
+        from the exact moment she was cut off instead of re-synthesizing.
         """
+        local = {"start": resume_from, "buffered": max(int(buffered or 0), 0)}             if resume_from is not None else {}
         now = self._clock()
         self._last_activity = now
         self._user_speaking_since = now
@@ -233,7 +238,7 @@ class ConversationManager:
             self._last_done = None
             if audible and done and done["chunks"] and heard:
                 self._interrupted = dict(done, heard=min(heard, len(done["chunks"])),
-                                         in_history=True)
+                                         in_history=True, **local)
                 self._arm_followup()
             return
         turn = self._turn
@@ -249,6 +254,7 @@ class ConversationManager:
             self._interrupted = {
                 "text": turn.text, "kind": turn.kind,
                 "chunks": list(turn.chunks), "heard": min(heard, len(turn.chunks)),
+                **local,
             }
             self._arm_followup()
         # A proactive opener nobody heard is simply dropped.
@@ -344,10 +350,20 @@ class ConversationManager:
         self._task = asyncio.create_task(coro)
 
     async def _resume(self, intr: dict) -> None:
-        """Carry on from the sentence the user talked over (Phase 4)."""
-        start = max(intr["heard"] - 1, 0)
-        rest = intr["chunks"][start:]
-        if not rest or self._speak is None:
+        """Carry on from where the user talked over her (Phase 4).
+
+        Segments the frontend still holds are replayed there (``resume_local``),
+        the first one from the moment she was cut off; only sentences it never
+        received are synthesized again.
+        """
+        chunks = intr["chunks"]
+        start = intr.get("start")
+        if start is None:
+            start = max(intr["heard"] - 1, 0)  # no local audio: redo that sentence
+        start = min(max(start, 0), len(chunks))
+        local = chunks[start:start + intr.get("buffered", 0)]
+        rest = chunks[start + len(local):]
+        if not local and (not rest or self._speak is None):
             self._record_interrupted(intr)
             return
         await self.cancel()
@@ -355,10 +371,23 @@ class ConversationManager:
         turn = _Turn(text=intr["text"], kind="resume", started_at=self._clock())
         self._turn = turn
         emit = self._make_emit(turn)
-        full_reply = "".join(intr["chunks"])
+        full_reply = "".join(chunks)
+        offset = len(local)
+
+        async def emit_after_local(msg: dict) -> None:
+            if msg.get("type") == "audio":
+                msg = dict(msg, seq=msg["seq"] + offset)
+            await emit(msg)
 
         async def _run():
-            await self._speak(rest, emit, self._register_queue)
+            for text in local:
+                await emit({"type": "reply_chunk", "text": text})
+            if local:
+                await emit({"type": "resume_local", "count": len(local)})
+            if rest and self._speak is not None:
+                await self._speak(rest, emit_after_local, self._register_queue)
+            else:
+                await emit({"type": "turn_end"})
             if not intr.get("in_history"):  # a finished turn is already recorded
                 self._add_history(intr["text"], full_reply)
 

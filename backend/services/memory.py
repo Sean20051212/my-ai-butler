@@ -6,7 +6,8 @@ Gracefully disabled when:
 
 When enabled:
   - On startup: indexes all .md files in the vault (incremental, skips
-    unchanged files based on mtime).
+    unchanged files based on mtime) and drops chunks of notes that were
+    deleted from the vault.
   - On each /chat request: queries top-3 relevant chunks and returns them
     as a string for injection into the system prompt.
   - After each reply: appends a timestamped entry to
@@ -147,8 +148,10 @@ class MemoryService:
     def _index_vault(self) -> None:
         """Walk the vault and embed any .md file whose mtime has changed."""
         print(f"Memory: indexing vault at {self.vault} …")
+        md_files = list(self.vault.rglob("*.md"))
+        self._prune_deleted({str(f) for f in md_files})
         count = 0
-        for md_file in self.vault.rglob("*.md"):
+        for md_file in md_files:
             try:
                 mtime   = str(md_file.stat().st_mtime)
                 file_id = str(md_file)
@@ -183,6 +186,35 @@ class MemoryService:
                 print(f"Memory index error ({md_file.name}): {exc}")
 
         print(f"Memory: indexed {count} chunks from vault.")
+
+    def _prune_deleted(self, current_sources: set[str]) -> int:
+        """Drop chunks whose source note no longer exists in the vault.
+
+        Re-indexing only revisits files that are still there, so without this a
+        deleted note would keep being retrieved. Skipped when the vault looks
+        empty: that is far more likely a wrong path than "every note deleted",
+        and pruning then would wipe the whole index.
+        """
+        if not current_sources:
+            print("Memory: vault has no notes — skipping pruning (check OBSIDIAN_VAULT_PATH).")
+            return 0
+        try:
+            existing = self._col.get(include=["metadatas"])
+            stale = [
+                chunk_id
+                for chunk_id, meta in zip(existing["ids"], existing["metadatas"])
+                if (meta or {}).get("source") and meta["source"] not in current_sources
+            ]
+            if stale:
+                with self._lock:
+                    self._col.delete(ids=stale)
+                gone = sorted({Path(m["source"]).name for m in existing["metadatas"]
+                               if (m or {}).get("source") and m["source"] not in current_sources})
+                print(f"Memory: removed {len(stale)} chunks of deleted notes: {', '.join(gone)}")
+            return len(stale)
+        except Exception as exc:
+            print(f"Memory prune error: {exc}")
+            return 0
 
     # ------------------------------------------------------------------
     # Embedding helper

@@ -9,6 +9,7 @@ from backend.config import (
     CLOUD_MODEL,
 )
 from backend.services.llm.base import BaseLLMProvider
+from backend.services.llm.openai_compat import stream_chat_events
 
 # Sentinel so a blocking generator drained in a thread can signal "no more".
 _STREAM_DONE = object()
@@ -74,3 +75,12 @@ class CloudLLMProvider(BaseLLMProvider):
             delta = chunk.choices[0].delta.content
             if delta:
                 yield delta
+
+    async def chat_events(self, messages: list, tools: list | None = None):
+        """Stream text, thinking and tool calls (see openai_compat)."""
+        self._require_key()
+        async for event in stream_chat_events(
+            self._client, model=self._model, messages=messages, tools=tools,
+            temperature=CHAT_TEMPERATURE,
+        ):
+            yield event

@@ -13,8 +13,10 @@ export interface Conversation {
 export interface Message {
   id: number;
   conversation_id: string;
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
+  /** Structured extras: an assistant's tool_calls, a tool result's tool_call_id, … */
+  meta?: Record<string, unknown> | null;
   created_at: string;
 }
 

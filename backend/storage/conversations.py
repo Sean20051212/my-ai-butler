@@ -10,6 +10,7 @@ lock: chat traffic is one user at a time, so this stays simple and safe.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import uuid
@@ -18,25 +19,54 @@ from pathlib import Path
 
 DEFAULT_TITLE = "新對話"
 MAX_TITLE_LEN = 200
-ROLES = ("user", "assistant", "system")
+ROLES = ("user", "assistant", "system", "tool")
 
-_SCHEMA = """
+# Bump when the schema changes and add a step to _MIGRATIONS.
+#   1 — phase 1: user / assistant / system messages
+#   2 — "tool" role + per-message JSON `meta` (assistant tool_calls, tool_call_id, …)
+SCHEMA_VERSION = 2
+
+_CONVERSATIONS_TABLE = """
 CREATE TABLE IF NOT EXISTS conversations (
     id          TEXT PRIMARY KEY,
     title       TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS messages (
+"""
+
+_MESSAGES_TABLE = """
+CREATE TABLE {name} (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     conversation_id  TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-    role             TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+    role             TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system', 'tool')),
     content          TEXT NOT NULL,
+    meta             TEXT,
     created_at       TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_messages_conversation
-    ON messages(conversation_id, id);
 """
+
+_MESSAGES_INDEX = """
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
+"""
+
+
+def _migrate_1_to_2(db: sqlite3.Connection) -> None:
+    """Rebuild `messages`: SQLite can't alter a CHECK constraint in place.
+
+    Uses execute(), never executescript(): the latter commits first, which
+    would break the all-or-nothing migration transaction.
+    """
+    db.execute(_MESSAGES_TABLE.format(name="messages_v2"))
+    db.execute(
+        "INSERT INTO messages_v2 (id, conversation_id, role, content, meta, created_at) "
+        "SELECT id, conversation_id, role, content, NULL, created_at FROM messages")
+    db.execute("DROP TABLE messages")
+    db.execute("ALTER TABLE messages_v2 RENAME TO messages")
+    db.execute(_MESSAGES_INDEX)
+
+
+_MIGRATIONS = {1: _migrate_1_to_2}   # from-version → step
 
 
 class ConversationNotFound(KeyError):
@@ -62,9 +92,43 @@ class ConversationStore:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._migrate()
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(_SCHEMA)
-        self._db.commit()
+
+    def _migrate(self) -> None:
+        """Create a fresh schema, or upgrade an older database in place."""
+        db = self._db
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        has_messages = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'"
+        ).fetchone() is not None
+        if not has_messages:
+            db.executescript(_CONVERSATIONS_TABLE + _MESSAGES_TABLE.format(name="messages")
+                             + _MESSAGES_INDEX)
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            db.commit()
+            return
+        if version == 0:
+            version = 1          # phase-1 databases never set user_version
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"conversation database is from a newer version of the app "
+                f"(schema {version} > {SCHEMA_VERSION}); refusing to open it")
+        if version == SCHEMA_VERSION:
+            return
+        # Table rebuilds need foreign keys off; one transaction so a failure
+        # leaves the old data untouched.
+        db.execute("PRAGMA foreign_keys = OFF")
+        try:
+            db.execute("BEGIN")
+            while version < SCHEMA_VERSION:
+                _MIGRATIONS[version](db)
+                version += 1
+            db.execute(f"PRAGMA user_version = {version}")
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
 
     def close(self) -> None:
         with self._lock:
@@ -114,9 +178,13 @@ class ConversationStore:
 
     # ── messages ────────────────────────────────────────────────────
 
-    def add_message(self, conversation_id: str, role: str, content: str) -> dict:
+    def add_message(self, conversation_id: str, role: str, content: str,
+                    meta: dict | None = None) -> dict:
+        """Append a message. *meta* holds structured extras, e.g. an assistant
+        message's ``tool_calls`` or a tool result's ``tool_call_id``."""
         if role not in ROLES:
             raise ValueError(f"unknown role: {role!r}")
+        meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
         now = _now()
         with self._lock, self._db:
             exists = self._db.execute(
@@ -125,14 +193,14 @@ class ConversationStore:
             if not exists:
                 raise ConversationNotFound(conversation_id)
             cur = self._db.execute(
-                "INSERT INTO messages (conversation_id, role, content, created_at) "
-                "VALUES (?, ?, ?, ?)", (conversation_id, role, content, now))
+                "INSERT INTO messages (conversation_id, role, content, meta, created_at) "
+                "VALUES (?, ?, ?, ?, ?)", (conversation_id, role, content, meta_json, now))
             # New activity moves the conversation to the top of the list.
             self._db.execute(
                 "UPDATE conversations SET updated_at = ? WHERE id = ?",
                 (now, conversation_id))
         return {"id": cur.lastrowid, "conversation_id": conversation_id,
-                "role": role, "content": content, "created_at": now}
+                "role": role, "content": content, "meta": meta or None, "created_at": now}
 
     def messages(self, conversation_id: str, limit: int | None = None) -> list[dict]:
         """Messages oldest-first; with *limit*, only the most recent *limit*."""
@@ -148,4 +216,13 @@ class ConversationStore:
                     "SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? "
                     "ORDER BY id DESC LIMIT ?) ORDER BY id",
                     (conversation_id, max(0, limit))).fetchall()
-        return [dict(r) for r in rows]
+        return [_row_to_message(r) for r in rows]
+
+
+def _row_to_message(row: sqlite3.Row) -> dict:
+    msg = dict(row)
+    try:
+        msg["meta"] = json.loads(msg["meta"]) if msg.get("meta") else None
+    except (TypeError, ValueError):
+        msg["meta"] = None          # a corrupt meta must not hide the message
+    return msg

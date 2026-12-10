@@ -38,6 +38,44 @@ MEMORY_CONTEXT_TURNS = 3
 AUTO_TITLE_LEN = 30
 
 
+def to_llm_messages(history: list[dict]) -> list[dict]:
+    """Stored messages → OpenAI chat messages, keeping tool exchanges valid.
+
+    An assistant message that requested tools must be followed by one ``tool``
+    message per call, and a ``tool`` message must answer a preceding request;
+    APIs reject anything else. History is cut to the last N messages, which can
+    split such an exchange, so incomplete exchanges are dropped here.
+    """
+    out: list[dict] = []
+    i = 0
+    while i < len(history):
+        m = history[i]
+        meta = m.get("meta") or {}
+        if m["role"] == "tool":
+            i += 1                       # orphan result: its request was cut off
+            continue
+        calls = meta.get("tool_calls") if m["role"] == "assistant" else None
+        if calls:
+            ids = {c.get("id") for c in calls}
+            j = i + 1
+            results = []
+            while j < len(history) and history[j]["role"] == "tool":
+                results.append(history[j])
+                j += 1
+            answered = {(r.get("meta") or {}).get("tool_call_id") for r in results}
+            if ids <= answered:
+                out.append({"role": "assistant", "content": m["content"] or None, "tool_calls": calls})
+                out += [{"role": "tool", "tool_call_id": r["meta"]["tool_call_id"], "content": r["content"]}
+                        for r in results if (r.get("meta") or {}).get("tool_call_id") in ids]
+            elif m["content"]:
+                out.append({"role": "assistant", "content": m["content"]})
+            i = j
+            continue
+        out.append({"role": m["role"], "content": m["content"]})
+        i += 1
+    return out
+
+
 def _auto_title(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= AUTO_TITLE_LEN else line[:AUTO_TITLE_LEN] + "…"
@@ -102,7 +140,7 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
     if memory_text:
         system_prompt += f"\n\n【相關記憶】\n{memory_text}"
     messages = [{"role": "system", "content": system_prompt}]
-    messages += [{"role": m["role"], "content": m["content"]} for m in history]
+    messages += to_llm_messages(history)
 
     parts: list[str] = []
     saved = False           # the assistant reply (full or partial) is stored

@@ -18,6 +18,11 @@ interface Props {
   onActivity: () => void;
 }
 
+// Tool traffic (tool results, assistant turns that only requested tools) is not
+// shown as chat bubbles; the step view for it comes with the agent loop UI.
+const isVisible = (m: Message) =>
+  (m.role === 'user' || m.role === 'assistant') && m.content.trim() !== '';
+
 interface Draft {
   text: string;
   error: string;
@@ -157,7 +162,7 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
           </div>
         ) : (
           <div className="messages-inner">
-            {messages.map((m) => (
+            {messages.filter(isVisible).map((m) => (
               <div key={m.id} className={`msg ${m.role}`}>
                 <div className="bubble">
                   {m.role === 'assistant' ? <Markdown text={m.content} /> : m.content}

@@ -24,6 +24,7 @@ class SettingsPatch(BaseModel):
     active_cloud: str | None = None       # selected external model name
     memory_enabled: bool | None = None
     proactive_enabled: bool | None = None  # she may start a topic when idle
+    roleplay_enabled: bool | None = None   # chat UI uses the role card instead of the assistant prompt
 
 
 class CloudProviderIn(BaseModel):

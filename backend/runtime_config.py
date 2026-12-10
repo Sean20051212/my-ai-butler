@@ -29,6 +29,7 @@ _DEFAULTS = {
     "cloud_providers": [],                      # [{name, base_url, model, api_key}]
     "memory_enabled": bool(OBSIDIAN_VAULT_PATH),
     "proactive_enabled": True,                  # she may start a topic when idle
+    "roleplay_enabled": False,                  # chat UI: role card vs. neutral assistant
 }
 
 _settings = dict(_DEFAULTS)
@@ -104,7 +105,8 @@ def public_settings() -> dict:
 
 def update(patch: dict) -> dict:
     """Apply and persist a partial update of the top-level scalar keys."""
-    allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled", "proactive_enabled")
+    allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled",
+               "proactive_enabled", "roleplay_enabled")
     with _lock:
         for k, v in patch.items():
             if k in allowed and v is not None:

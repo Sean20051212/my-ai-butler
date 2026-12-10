@@ -6,13 +6,17 @@ GET    /conversations/{id}             → one conversation
 PATCH  /conversations/{id}             → rename
 DELETE /conversations/{id}             → delete it and its messages → 204
 GET    /conversations/{id}/messages    → its messages, oldest first
-
-Sending a message (streamed reply) is added separately.
+POST   /conversations/{id}/messages    → send a message; the reply streams back
+                                         as Server-Sent Events (see backend.chat_turn)
 """
 
+import json
+
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from backend.chat_turn import stream_reply
 from backend.storage.conversations import ConversationNotFound, ConversationStore
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -24,6 +28,10 @@ class ConversationCreate(BaseModel):
 
 class ConversationRename(BaseModel):
     title: str
+
+
+class MessageIn(BaseModel):
+    content: str
 
 
 def _store(request: Request) -> ConversationStore:
@@ -75,3 +83,30 @@ def list_messages(conversation_id: str, request: Request):
         return _store(request).messages(conversation_id)
     except ConversationNotFound:
         raise _not_found(conversation_id)
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+@router.post("/{conversation_id}/messages")
+async def send_message(conversation_id: str, body: MessageIn, request: Request):
+    text = body.content.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="message is empty")
+    store = _store(request)
+    if store.get(conversation_id) is None:
+        raise _not_found(conversation_id)
+
+    events = stream_reply(store, conversation_id, text,
+                          request.app.state.character, request.app.state.memory)
+
+    async def body_iter():
+        try:
+            async for event in events:
+                yield _sse(event)
+        finally:
+            await events.aclose()   # client gone → stop the model, keep the partial reply
+
+    return StreamingResponse(body_iter(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

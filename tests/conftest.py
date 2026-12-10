@@ -19,3 +19,9 @@ def _temp_conversations_db(monkeypatch, tmp_path):
     """Point the app's conversation store at a throwaway file, never data/."""
     import backend.app as app_mod
     monkeypatch.setattr(app_mod, "CONVERSATIONS_DB_PATH", tmp_path / "conversations.db")
+
+
+@pytest.fixture(autouse=True)
+def _temp_settings_file(monkeypatch, tmp_path):
+    """Settings changes made by tests must never be saved over data/settings.json."""
+    monkeypatch.setattr(runtime_config, "_PATH", tmp_path / "settings.json")

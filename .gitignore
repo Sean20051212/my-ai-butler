@@ -40,6 +40,10 @@ memory_vault/
 # 執行期設定（GUI 設定面板寫入，個人偏好，不進版控）
 data/settings.json
 
+# 本機存取通行碼（backend/auth.py，不進版控）
+data/auth_token
+data/auth_token.tmp
+
 # 聊天對話紀錄（個人資料，不進版控）
 data/*.db
 data/*.db-journal

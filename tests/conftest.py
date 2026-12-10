@@ -23,6 +23,16 @@ def _temp_conversations_db(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_auth_unless_tested(monkeypatch, tmp_path):
+    """Most tests exercise features, not auth: skip the token check and keep the
+    token file out of data/. tests/test_auth.py turns enforcement back on."""
+    from backend import auth, config
+    monkeypatch.setattr(config, "AUTH_TOKEN_PATH", tmp_path / "auth_token")
+    monkeypatch.setattr(auth, "_token", None)
+    monkeypatch.setattr(auth, "enforced", False)
+
+
+@pytest.fixture(autouse=True)
 def _temp_settings_file(monkeypatch, tmp_path):
     """Settings changes made by tests must never be saved over data/settings.json."""
     monkeypatch.setattr(runtime_config, "_PATH", tmp_path / "settings.json")

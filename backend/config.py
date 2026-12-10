@@ -23,6 +23,9 @@ OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
 
 # --- Agent tools ---
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
+# Local access token shared with the Electron app (see backend/auth.py).
+AUTH_TOKEN_PATH = Path(os.getenv("AUTH_TOKEN_PATH", str(PROJECT_DIR / "data" / "auth_token")))
+
 # User-added MCP servers (same format as Claude Desktop's "mcpServers").
 MCP_SERVERS_PATH = Path(os.getenv("MCP_SERVERS_PATH", str(PROJECT_DIR / "data" / "mcp_servers.json")))
 

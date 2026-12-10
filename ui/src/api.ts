@@ -47,12 +47,34 @@ export type ChatEvent =
 
 export class ApiError extends Error {}
 
+// ── access token (backend/auth.py) ──────────────────────────────────
+let token = '';
+
+async function loadToken(force = false): Promise<string> {
+  if (token && !force) return token;
+  if (window.butler) token = (await window.butler.getToken().catch(() => '')) || '';
+  else token = import.meta.env.VITE_API_TOKEN ?? '';
+  return token;
+}
+
+/** fetch with the token; on 401, re-read it once (the backend may have just started). */
+async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Butler-Token': await loadToken(attempt > 0) };
+    const resp = await fetch(url, { ...init, headers });
+    if (resp.status !== 401 || attempt > 0) return resp;
+  }
+  throw new Error('unreachable');
+}
+
+const UNAUTHORIZED = '後端拒絕連線（通行碼不符）。請重新啟動程式；若仍失敗，刪除 data/auth_token 後重新啟動後端。';
+
 const OFFLINE = '連不上後端服務，請確認後端已啟動（start.bat 或 python -m uvicorn server:app）。';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let resp: Response;
   try {
-    resp = await fetch(API_BASE + path, {
+    resp = await authFetch(API_BASE + path, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     });
@@ -66,6 +88,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function describe(resp: Response): Promise<string> {
+  if (resp.status === 401) return UNAUTHORIZED;
   try {
     const body = await resp.json();
     if (typeof body?.detail === 'string') return `${resp.status}：${body.detail}`;
@@ -102,7 +125,7 @@ export async function sendMessage(
 ): Promise<void> {
   let resp: Response;
   try {
-    resp = await fetch(`${API_BASE}/conversations/${id}/messages`, {
+    resp = await authFetch(`${API_BASE}/conversations/${id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }),

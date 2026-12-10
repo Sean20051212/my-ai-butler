@@ -120,10 +120,16 @@
         }
 
         // ── 後端設定（大腦/記憶）：直接打 /settings API ──
-        async function _get() { try { return await (await fetch(API + '/settings')).json(); } catch (e) { return null; } }
-        async function _post(patch) { try { return await (await fetch(API + '/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })).json(); } catch (e) { return null; } }
-        async function _addCloud(b) { try { return await (await fetch(API + '/cloud-providers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json(); } catch (e) { return null; } }
-        async function _delCloud(n) { try { return await (await fetch(API + '/cloud-providers/' + encodeURIComponent(n), { method: 'DELETE' })).json(); } catch (e) { return null; } }
+        // 每個請求都帶後端通行碼（backend/auth.py），由 main process 讀 data/auth_token。
+        async function apiFetch(path, init = {}) {
+            const token = await ipcRenderer.invoke('auth:token').catch(() => '');
+            const headers = Object.assign({}, init.headers || {}, { 'X-Butler-Token': token || '' });
+            return fetch(API + path, Object.assign({}, init, { headers }));
+        }
+        async function _get() { try { return await (await apiFetch('/settings')).json(); } catch (e) { return null; } }
+        async function _post(patch) { try { return await (await apiFetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })).json(); } catch (e) { return null; } }
+        async function _addCloud(b) { try { return await (await apiFetch('/cloud-providers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json(); } catch (e) { return null; } }
+        async function _delCloud(n) { try { return await (await apiFetch('/cloud-providers/' + encodeURIComponent(n), { method: 'DELETE' })).json(); } catch (e) { return null; } }
 
         function applyBackend(s) {
             if (!s) return;

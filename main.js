@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -11,6 +11,36 @@ const UI_DIST = path.join(__dirname, 'ui', 'dist', 'index.html');
 
 let mainWin = null;
 let petWin = null;
+
+// ── Backend access token (see backend/auth.py) ──────────────────────────────
+// The backend writes it to data/auth_token on first start; web pages can't read
+// local files, so only this app's windows can talk to the backend. Read fresh on
+// every request so a backend that started after the app (or regenerated the
+// token) is picked up.
+const TOKEN_FILE = process.env.AUTH_TOKEN_PATH || path.join(__dirname, 'data', 'auth_token');
+ipcMain.handle('auth:token', () => {
+  try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch (e) { return ''; }
+});
+
+// ── Navigation lock-down for every window ───────────────────────────────────
+// Our windows only ever show local pages. If anything tried to navigate one to
+// a web page (a stray link, injected markup), refuse — the character and
+// settings windows have Node.js access, so remote content there would be able
+// to run programs on this computer. http(s) links open in the system browser.
+const isAppUrl = (url) => url.startsWith('file://') || (DEV_URL && url.startsWith(DEV_URL));
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    }
+  });
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
 
 function createMainWindow() {
   mainWin = new BrowserWindow({
@@ -31,12 +61,6 @@ function createMainWindow() {
   mainWin.setMenuBarVisibility(false);
   mainWin.once('ready-to-show', () => mainWin.show());
   mainWin.on('closed', () => { mainWin = null; });
-
-  // Links in replies open in the system browser, never inside the app.
-  mainWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) require('electron').shell.openExternal(url);
-    return { action: 'deny' };
-  });
 
   if (DEV_URL) {
     // Vite may still be starting when Electron launches: retry until it answers.

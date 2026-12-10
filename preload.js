@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('butler', {
+  getToken: () => ipcRenderer.invoke('auth:token'),
   openPet: () => ipcRenderer.invoke('pet:open'),
   closePet: () => ipcRenderer.invoke('pet:close'),
   isPetOpen: () => ipcRenderer.invoke('pet:is-open'),

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.auth import TokenAuthMiddleware, get_token
 from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH
 from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
@@ -19,6 +20,7 @@ from backend.tools.manager import ToolManager, builtin_servers
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # ── Startup ────────────────────────────────────────────────────────
+    get_token()   # make sure data/auth_token exists before any window asks for it
     app.state.character = CharacterState()
     app.state.memory    = MemoryService()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
@@ -35,12 +37,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="my-ai-butler", lifespan=lifespan)
 
+# Order matters: the middleware added last runs first. CORS must be outermost so
+# browser preflight requests are answered before the token check.
+app.add_middleware(TokenAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
+    # The token (not the origin) is what grants access; no cookies are used, so
+    # credentials stay off and a page can't ride on any browser session.
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-Butler-Token"],
 )
 
 app.include_router(chat_router)

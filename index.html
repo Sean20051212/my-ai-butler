@@ -220,8 +220,11 @@
         let ws = null;
         let wsReady = false;
 
-        function connectWS() {
-            ws = new WebSocket(WS_URL);
+        async function connectWS() {
+            // 後端要求通行碼（backend/auth.py）；WebSocket 不能帶標頭，所以放在網址參數。
+            let token = '';
+            try { token = await require('electron').ipcRenderer.invoke('auth:token'); } catch (e) {}
+            ws = new WebSocket(WS_URL + '?token=' + encodeURIComponent(token || ''));
             ws.onopen = () => {
                 wsReady = true; console.log('WS 已連線');
                 _utterIsCont.length = 0; _contCapture = false;  // 舊連線的待回結果不會再來

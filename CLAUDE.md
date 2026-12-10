@@ -17,9 +17,9 @@
 
 ## 路線圖
 
-1. [ ] **新聊天介面**（進行中，分支 `feat/app-shell`）
-   - 後端：SQLite 對話儲存、SSE 串流 API。
-   - 前端：React 主視窗，包含對話列表、Markdown 串流、設定頁、角色扮演開關。
+1. [x] **新聊天介面**（2026-12-11 完成，分支 `feat/app-shell`，待使用者在 Electron 實機驗收）
+   - 後端：SQLite 對話儲存（`backend/storage/conversations.py`）、SSE 串流 API（`backend/chat_turn.py`、`backend/routes/conversations.py`）。
+   - 前端：`ui/` 的 React 主視窗，包含對話列表、Markdown 串流、設定頁、角色扮演開關。
 2. [ ] **大腦**：思考循環加上 MCP client。先接檔案系統和網路搜尋，再接 Gmail、Calendar（Google OAuth 憑證需要使用者自己申請）。
 3. [ ] **記憶**：分層記憶，取代單純對聊天紀錄做 RAG。
 4. [ ] **角色系統**：上傳 Live2D、圖片、GIF，提供角色卡編輯器，預設角色改用可商用的素材。
@@ -28,6 +28,14 @@
    - 安裝檔，含後端打包。
    - 移除寫死在程式裡的路徑和設定：TTS 的 `0.0.0.0`、WSL 路徑、前端 22050Hz 估算等。
    - 自動更新。
+
+## 聊天介面（主視窗）
+
+- `main.js` 啟動時開主視窗，載入 `ui/` 的 React app：`npm run dev` 時連 Vite dev server（`--dev-url`），否則載入 `ui/dist`（`npm run build:ui`，`start.bat` 會自動建置）。
+- 主視窗開 `contextIsolation` + `sandbox`，只透過 `preload.js` 的 `window.butler` 開關角色視窗。**不要**在主視窗開 `nodeIntegration`。舊的角色視窗、設定視窗仍是 `nodeIntegration`，之後再改。
+- 文字聊天走 `POST /conversations/{id}/messages`（SSE），事件格式定義在 `backend/chat_turn.py`，之後加思考循環時沿用並擴充（`thinking`／`tool_call`／`tool_result`）。語音和角色視窗仍走 `/ws`，兩邊的對話紀錄目前是分開的。
+- `roleplay_enabled`（`runtime_config`，預設關）決定聊天介面用 `get_assistant_system_prompt()` 還是芙寧娜角色卡。
+- 測試會把對話資料庫和 `data/settings.json` 換成暫存檔（`tests/conftest.py`），新測試不要繞過。
 
 ---
 

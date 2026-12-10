@@ -40,6 +40,12 @@ memory_vault/
 # 執行期設定（GUI 設定面板寫入，個人偏好，不進版控）
 data/settings.json
 
+# 聊天對話紀錄（個人資料，不進版控）
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
 # Audio cache (generated at runtime)
 cache/audio/*.wav
 

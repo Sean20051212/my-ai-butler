@@ -4,7 +4,7 @@
 
 **一個跑在你自己電腦上、能幫你操作電腦和處理工作的 AI 助理。** 可以選擇加上會說話、有表情的 Live2D 角色。
 
-> 🚧 **開發中**：目前已完成語音對話、Live2D 角色、長期記憶和螢幕感知，正在轉向「能做事的助理」。各項功能的完成程度見下方[現況](#現況)。
+> 🚧 **開發中**：已有可用的聊天介面、語音對話、Live2D 角色、長期記憶和螢幕感知；下一步是讓它能使用工具、真正幫你做事。各項功能的完成程度見下方[現況](#現況)。
 
 ## 為什麼做這個
 
@@ -25,7 +25,8 @@
 | 長期記憶：Obsidian 筆記 + ChromaDB 向量檢索 | ✅ 完成（基本版） |
 | 螢幕感知：網頁 DOM → 桌面無障礙樹 → 截圖辨識 | ✅ 完成 |
 | 本地模型與雲端模型（OpenAI 相容 API）切換 | ✅ 完成 |
-| 一般聊天介面：對話列表、Markdown、對話保存 | 🔨 開發中 |
+| 聊天介面：對話列表、Markdown、逐字串流、停止生成、對話保存、模型切換 | ✅ 完成 |
+| 角色扮演開關：一般助理 ↔ 角色模式（開啟 Live2D 角色視窗） | ✅ 完成 |
 | 思考循環與工具使用（MCP） | 📋 規劃中 |
 | 連接 Gmail、Google Calendar 等應用程式 | 📋 規劃中 |
 | 分層記憶：使用者事實、做過的事、進行中的任務 | 📋 規劃中 |
@@ -38,7 +39,9 @@
 
 ```mermaid
 flowchart LR
-    UI[Electron 桌面程式] <-->|HTTP / WebSocket| API[FastAPI 後端]
+    UI[聊天介面<br/>Electron + React] <-->|HTTP / SSE 串流| API[FastAPI 後端]
+    Pet[角色視窗<br/>Live2D，可選] <-->|WebSocket 語音| API
+    API --> DB[(對話紀錄<br/>SQLite)]
     API --> LLM[語言模型<br/>Ollama 本地 或 雲端 API]
     API --> Mem[(長期記憶<br/>ChromaDB)]
     API --> Vis[螢幕感知<br/>DOM / 無障礙樹 / VLM]
@@ -52,8 +55,9 @@ flowchart LR
 
 | 部分 | 技術 |
 |---|---|
-| 桌面程式 | Electron、PixiJS v8、Live2D Cubism 5 |
-| 後端 | Python 3.11、FastAPI |
+| 桌面程式 | Electron、React 18、Vite、TypeScript |
+| 角色視窗 | PixiJS v8、Live2D Cubism 5 |
+| 後端 | Python 3.11、FastAPI、SQLite |
 | 語言模型 | Ollama（預設 `qwen2.5:7b`），或任何 OpenAI 相容的 API（OpenAI、DeepSeek、OpenRouter…） |
 | 語音辨識 | faster-whisper |
 | 語音合成 | CosyVoice2（另外微調的聲線，跑在 WSL2） |
@@ -97,13 +101,21 @@ copy .env.example .env
 start.bat
 ```
 
-`start.bat` 會依序啟動 Ollama、語音合成服務、後端和桌面程式。
+`start.bat` 會依序啟動 Ollama、語音合成服務、後端，再建置聊天介面並開啟桌面程式。
+
+開發介面時可以改用熱更新模式（後端要另外先啟動）：
+
+```bat
+python -m uvicorn server:app --host 127.0.0.1 --port 8000 --reload
+npm run dev
+```
 
 ### 可選功能
 
 | 功能 | 怎麼開 |
 |---|---|
-| 雲端模型 | 程式裡的設定視窗 → 🧠 大腦 → 新增外部模型；或在 `.env` 設 `LLM_PROVIDER=cloud` |
+| 雲端模型 | 左下角 ⚙ 設定 → 外部模型 → 新增；或在 `.env` 設 `LLM_PROVIDER=cloud` |
+| 角色扮演 | ⚙ 設定 → 角色扮演，開啟後會打開 Live2D 角色視窗 |
 | 長期記憶、語音輸入、螢幕感知（網頁、桌面） | `pip install -r requirements-optional.txt`；長期記憶還要在 `.env` 設 `OBSIDIAN_VAULT_PATH`（任何資料夾都可以） |
 
 ### 目前的限制（之後的「產品化」階段會處理）
@@ -116,6 +128,7 @@ start.bat
 
 ```bat
 python -m pytest
+npm run typecheck
 ```
 
 每次 push 時，GitHub Actions 都會自動跑同一套測試。測試不會寫入真正的長期記憶。
@@ -123,15 +136,19 @@ python -m pytest
 ## 專案結構
 
 ```
+ui/               聊天介面（React + Vite + TypeScript）
 backend/          FastAPI 後端
   services/       可插拔的 provider：llm / tts / stt / vision / memory
-  routes/         HTTP 與 WebSocket 端點
+  routes/         HTTP、SSE 與 WebSocket 端點
+  storage/        對話紀錄（SQLite）
+  chat_turn.py    文字聊天的一輪：存訊息 → 串流回答 → 存回答
 tts_service/      跑在 WSL 的語音合成服務
 tests/            pytest 測試
 docs/             專案現況與開發筆記
-main.js           Electron 主程式
+main.js           Electron 主程式（聊天視窗 + 可選的角色視窗）
+preload.js        聊天介面能呼叫的少數桌面功能
 index.html        角色視窗（Live2D、語音）
-settings.html     設定視窗
+settings.html     角色視窗的設定（音量、收音、鏡頭）
 start.bat         一鍵啟動
 ```
 

@@ -1,0 +1,150 @@
+# my-ai-butler
+
+[![Test](https://github.com/Sean20051212/my-ai-butler/actions/workflows/test.yml/badge.svg)](https://github.com/Sean20051212/my-ai-butler/actions/workflows/test.yml)
+
+**一個跑在你自己電腦上、能幫你操作電腦和處理工作的 AI 助理。** 可以選擇加上會說話、有表情的 Live2D 角色。
+
+> 🚧 **開發中**：目前已完成語音對話、Live2D 角色、長期記憶和螢幕感知，正在轉向「能做事的助理」。各項功能的完成程度見下方[現況](#現況)。
+
+## 為什麼做這個
+
+現在的 AI 聊天程式大多只能「回答」，不能「動手」。這個專案想做的是：
+
+- **幫你把事情做完**：查信、排行程、找檔案、操作應用程式，而不只是告訴你怎麼做。
+- **跑在你自己的電腦上**：資料留在本機，可以用本地模型，也能直接操作你的電腦。
+- **重要的動作先問你**：寄信、刪檔這類無法復原的動作，執行前一定先經過你確認。
+- **可以有個性**：角色扮演是可選的功能。你可以上傳自己的 Live2D、圖片或 GIF，寫自己的角色設定；不需要時就是一般的助理。
+
+## 現況
+
+| 功能 | 狀態 |
+|---|---|
+| 語音對話：自動偵測講完一句、串流回答、可插話打斷 | ✅ 完成 |
+| 非回合制對話：補話合併、主動開口、被打斷後接著講 | ✅ 完成（部分功能待實機驗收） |
+| Live2D 角色：對嘴、表情、視線追蹤 | ✅ 完成 |
+| 長期記憶：Obsidian 筆記 + ChromaDB 向量檢索 | ✅ 完成（基本版） |
+| 螢幕感知：網頁 DOM → 桌面無障礙樹 → 截圖辨識 | ✅ 完成 |
+| 本地模型與雲端模型（OpenAI 相容 API）切換 | ✅ 完成 |
+| 一般聊天介面：對話列表、Markdown、對話保存 | 🔨 開發中 |
+| 思考循環與工具使用（MCP） | 📋 規劃中 |
+| 連接 Gmail、Google Calendar 等應用程式 | 📋 規劃中 |
+| 分層記憶：使用者事實、做過的事、進行中的任務 | 📋 規劃中 |
+| 自訂角色：上傳 Live2D／圖片／GIF、角色卡編輯器 | 📋 規劃中 |
+| Windows 安裝檔 | 📋 規劃中 |
+
+完整路線圖見 [CLAUDE.md](CLAUDE.md#路線圖)，更新紀錄見 [CHANGELOG.md](CHANGELOG.md)。
+
+## 架構
+
+```mermaid
+flowchart LR
+    UI[Electron 桌面程式] <-->|HTTP / WebSocket| API[FastAPI 後端]
+    API --> LLM[語言模型<br/>Ollama 本地 或 雲端 API]
+    API --> Mem[(長期記憶<br/>ChromaDB)]
+    API --> Vis[螢幕感知<br/>DOM / 無障礙樹 / VLM]
+    API --> STT[語音辨識<br/>faster-whisper]
+    API --> TTS[語音合成<br/>CosyVoice2]
+```
+
+語言模型、語音合成、語音辨識、螢幕感知都是**可插拔的 provider**：每一種有一個抽象基底類別，再由 factory 依設定選擇實作。要換引擎時只要新增一個實作，不用改上層程式。程式碼在 [`backend/services/`](backend/services/)。
+
+回答是**串流**的：語言模型每生成完一句，那句就馬上送去合成語音，後面的句子在背景平行合成，所以第一句話出來的速度跟整段回答多長無關。
+
+| 部分 | 技術 |
+|---|---|
+| 桌面程式 | Electron、PixiJS v8、Live2D Cubism 5 |
+| 後端 | Python 3.11、FastAPI |
+| 語言模型 | Ollama（預設 `qwen2.5:7b`），或任何 OpenAI 相容的 API（OpenAI、DeepSeek、OpenRouter…） |
+| 語音辨識 | faster-whisper |
+| 語音合成 | CosyVoice2（另外微調的聲線，跑在 WSL2） |
+| 記憶 | ChromaDB + `nomic-embed-text` |
+| 螢幕感知 | Playwright、pywinauto、llava |
+| 測試 | pytest + GitHub Actions |
+
+## 快速開始
+
+### 需要準備
+
+- Windows 10/11
+- [Python 3.11](https://www.python.org/)
+- [Node.js](https://nodejs.org/)（LTS 版）
+- [Ollama](https://ollama.com/)
+
+### 安裝
+
+```bat
+git clone https://github.com/Sean20051212/my-ai-butler.git
+cd my-ai-butler
+
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
+npm install
+
+ollama pull qwen2.5:7b
+ollama pull nomic-embed-text
+
+copy .env.example .env
+```
+
+打開 `.env`，依照裡面的註解填好設定。只想先跑起來的話，預設值就可以用。
+
+### 啟動
+
+在已經啟用 venv 的命令列視窗執行：
+
+```bat
+start.bat
+```
+
+`start.bat` 會依序啟動 Ollama、語音合成服務、後端和桌面程式。
+
+### 可選功能
+
+| 功能 | 怎麼開 |
+|---|---|
+| 雲端模型 | 程式裡的設定視窗 → 🧠 大腦 → 新增外部模型；或在 `.env` 設 `LLM_PROVIDER=cloud` |
+| 長期記憶、語音輸入、螢幕感知（網頁、桌面） | `pip install -r requirements-optional.txt`；長期記憶還要在 `.env` 設 `OBSIDIAN_VAULT_PATH`（任何資料夾都可以） |
+
+### 目前的限制（之後的「產品化」階段會處理）
+
+- **不含 Live2D 模型**：模型檔不在 repo 裡，請把自己的 Live2D 模型放進 `model/`。之後會改成在介面上傳。
+- **不含語音模型**：語音合成用的是另外微調的 CosyVoice2 聲線，模型權重沒有放進 repo，而且需要 WSL2 和 NVIDIA 顯卡。沒有它也能聊天，只是沒有聲音。
+- **部分設定寫死在程式裡**：WSL 路徑、port 等等，換電腦時可能要手動調整。
+
+## 測試
+
+```bat
+python -m pytest
+```
+
+每次 push 時，GitHub Actions 都會自動跑同一套測試。測試不會寫入真正的長期記憶。
+
+## 專案結構
+
+```
+backend/          FastAPI 後端
+  services/       可插拔的 provider：llm / tts / stt / vision / memory
+  routes/         HTTP 與 WebSocket 端點
+tts_service/      跑在 WSL 的語音合成服務
+tests/            pytest 測試
+docs/             專案現況與開發筆記
+main.js           Electron 主程式
+index.html        角色視窗（Live2D、語音）
+settings.html     設定視窗
+start.bat         一鍵啟動
+```
+
+## 文件
+
+- [docs/STATUS.md](docs/STATUS.md)：專案現況，寫給第一次接觸的工程師
+- [docs/PROJECT-NOTES.md](docs/PROJECT-NOTES.md)：語音微調、串流管線、對話自然度等開發筆記
+- [CHANGELOG.md](CHANGELOG.md)：更新紀錄
+
+## 聲明
+
+開發時使用的角色模型和聲線，素材來自第三方遊戲，**僅供個人開發測試使用，不包含在本 repo 中，也不會出現在正式發行版本**。正式版預設的角色素材會另外準備可合法散布的版本。
+
+## 授權
+
+目前尚未選定授權條款，保留所有權利（All rights reserved）。

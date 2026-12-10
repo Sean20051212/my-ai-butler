@@ -12,6 +12,11 @@ the contract with the UI and are designed to grow into the agent loop later
     {"type": "done", "message": {...}}             the stored assistant message
     {"type": "error", "error": "..."}              the turn failed
 
+In assistant mode (roleplay off) with tools available, the turn runs the agent
+loop instead (backend/agent.py), which adds ``thinking`` / ``tool_call`` /
+``tool_result`` events. Roleplay stays plain chat for now: the role card is
+written for a companion that "can only chat".
+
 If the consumer goes away mid-reply (the user pressed stop), whatever was
 generated so far is still saved, so the conversation shows what was seen.
 """
@@ -22,7 +27,9 @@ import asyncio
 
 from backend import conversation as convo
 from backend import runtime_config
+from backend.agent import AgentTurn
 from backend.services.llm import get_assistant_system_prompt, get_dynamic_system_prompt
+from backend.services.llm.base import BaseLLMProvider
 from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
 from backend.storage.conversations import (
     DEFAULT_TITLE,
@@ -120,9 +127,18 @@ async def _strip_emotion(tokens, found: list):
             yield rest
 
 
+def _supports_tools(llm) -> bool:
+    impl = getattr(type(llm), "chat_events", None)
+    return impl is not None and impl is not BaseLLMProvider.chat_events
+
+
 async def stream_reply(store: ConversationStore, conversation_id: str, text: str,
-                       state, memory):
-    """Async generator of turn events. Raises ConversationNotFound up front."""
+                       state, memory, tools=None, confirm=None):
+    """Async generator of turn events. Raises ConversationNotFound up front.
+
+    *tools* is the app's ToolManager (None → plain chat); *confirm* is the
+    callback that asks the user before a tool that changes things runs.
+    """
     conv = store.get(conversation_id)
     if conv is None:
         raise ConversationNotFound(conversation_id)
@@ -135,12 +151,33 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
     roleplay = bool(runtime_config.get("roleplay_enabled"))
     history = store.messages(conversation_id, limit=HISTORY_LIMIT)
 
-    system_prompt = get_dynamic_system_prompt(state) if roleplay else get_assistant_system_prompt()
+    llm = convo.llm_provider
+    use_agent = (not roleplay and tools is not None and bool(tools.tools())
+                 and _supports_tools(llm))
+    if roleplay:
+        system_prompt = get_dynamic_system_prompt(state)
+    else:
+        system_prompt = get_assistant_system_prompt(tools_enabled=use_agent)
     memory_text = await asyncio.to_thread(_memory_context, memory, history)
     if memory_text:
         system_prompt += f"\n\n【相關記憶】\n{memory_text}"
     messages = [{"role": "system", "content": system_prompt}]
     messages += to_llm_messages(history)
+
+    if use_agent:
+        turn = AgentTurn(llm=llm, tools=tools, store=store, conversation_id=conversation_id,
+                         messages=messages, clean=_clean, confirm=confirm)
+        try:
+            async for event in turn.events():
+                yield event
+            if turn.final_message:
+                _remember(memory, text, turn.final_message["content"], "neutral", state)
+        except Exception as exc:
+            turn.save_partial()
+            yield {"type": "error", "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            turn.save_partial()       # no-op unless stopped mid-round
+        return
 
     parts: list[str] = []
     saved = False           # the assistant reply (full or partial) is stored

@@ -65,12 +65,13 @@ class OllamaProvider(BaseLLMProvider):
             if delta:
                 yield delta
 
-    async def chat_events(self, messages: list, tools: list | None = None):
+    async def chat_events(self, messages: list, tools: list | None = None, think: bool | None = None):
         """Stream text, thinking and tool calls over the native API (see ollama_native)."""
         if self._native is None:
             self._native = AsyncClient(host=OLLAMA_BASE_URL)
         async for event in stream_native_events(
             self._native, model=self._model, messages=messages, tools=tools,
-            temperature=CHAT_TEMPERATURE, num_ctx=OLLAMA_NUM_CTX, think=True,
+            temperature=CHAT_TEMPERATURE, num_ctx=OLLAMA_NUM_CTX,
+            think=True if think is None else think,
         ):
             yield event

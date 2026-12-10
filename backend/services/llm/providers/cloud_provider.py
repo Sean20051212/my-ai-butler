@@ -76,7 +76,7 @@ class CloudLLMProvider(BaseLLMProvider):
             if delta:
                 yield delta
 
-    async def chat_events(self, messages: list, tools: list | None = None):
+    async def chat_events(self, messages: list, tools: list | None = None, think: bool | None = None):
         """Stream text, thinking and tool calls (see openai_compat)."""
         self._require_key()
         async for event in stream_chat_events(

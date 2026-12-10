@@ -99,7 +99,8 @@ async def send_message(conversation_id: str, body: MessageIn, request: Request):
         raise _not_found(conversation_id)
 
     events = stream_reply(store, conversation_id, text,
-                          request.app.state.character, request.app.state.memory)
+                          request.app.state.character, request.app.state.memory,
+                          tools=getattr(request.app.state, "tools", None))
 
     async def body_iter():
         try:

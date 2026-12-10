@@ -1,0 +1,173 @@
+"""The agent loop: think → call tools → observe → think again → answer.
+
+One user turn may take several model calls. Each round the model either
+answers (done) or asks for tools; requested tools run, their results go back
+into the conversation, and the model is called again — up to MAX_STEPS rounds,
+after which it must answer with what it has.
+
+Everything the loop does is stored as it happens (assistant tool requests and
+tool results as their own messages), so a stopped or failed turn leaves a
+consistent conversation, and reloading shows what really happened.
+
+Events yielded (on top of chat_turn's user_message / error):
+
+    {"type": "thinking", "text": "..."}       the model's reasoning, streamed
+    {"type": "token", "text": "..."}          visible reply text, streamed
+    {"type": "tool_call", "call": {...}}      a tool is about to run (or be confirmed)
+    {"type": "tool_result", "id", "ok", "summary", "truncated"}
+    {"type": "done", "message": {...}}        the stored final answer
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+
+from backend.storage.conversations import ConversationStore
+from backend.tools.manager import ToolManager
+
+MAX_STEPS = 8                # model calls that may request tools, per user turn
+SUMMARY_CHARS = 600          # tool output shown in the UI event (the model gets it all)
+
+LIMIT_NOTE = ("（系統提示：這一輪已經使用太多次工具。請不要再呼叫工具，"
+              "直接根據目前取得的資訊回答使用者，並說明還缺少哪些資訊。）")
+NEEDS_CONFIRM_UNSUPPORTED = "這個動作需要使用者同意，但目前還無法詢問使用者，所以沒有執行。請告訴使用者你原本想做什麼。"
+DENIED = "使用者拒絕了這個動作，所以沒有執行。請尊重使用者的決定，詢問是否要換個做法。"
+
+ConfirmFn = Callable[[dict], Awaitable[bool]]
+
+
+def _display_args(raw: str):
+    try:
+        return json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return raw
+
+
+class AgentTurn:
+    """Runs one user turn. Use ``events()``; call ``save_partial()`` if the
+    consumer stops early (chat_turn does this in its ``finally``)."""
+
+    def __init__(self, *, llm, tools: ToolManager, store: ConversationStore,
+                 conversation_id: str, messages: list[dict],
+                 clean: Callable[[str], str] = lambda s: s,
+                 confirm: ConfirmFn | None = None) -> None:
+        self.llm = llm
+        self.tools = tools
+        self.store = store
+        self.cid = conversation_id
+        self.messages = messages
+        self.clean = clean
+        self.confirm = confirm
+        self.round_text: list[str] = []     # visible text of the round in progress
+        self.final_message: dict | None = None
+        self.finished = False
+
+    def save_partial(self) -> None:
+        """Store the visible text of an interrupted round (if any)."""
+        if self.finished:
+            return
+        text = "".join(self.round_text).strip()
+        self.round_text = []
+        self.finished = True
+        if text:
+            try:
+                self.store.add_message(self.cid, "assistant", text)
+            except Exception as exc:
+                print(f"agent partial save error: {exc}")
+
+    async def events(self):
+        schemas = self.tools.openai_tools()
+        for step in range(MAX_STEPS + 1):
+            last = step == MAX_STEPS
+            if last:
+                self.messages.append({"role": "user", "content": LIMIT_NOTE})
+            calls, thought = [], False
+            async for ev in self._round(None if last else schemas, think=None):
+                if ev["type"] == "_calls":
+                    calls = ev["calls"]
+                else:
+                    thought = thought or ev["type"] == "thinking"
+                    yield ev
+            text = "".join(self.round_text).strip()
+            if not calls and not text and thought:
+                # Qwen3.5 in thinking mode sometimes writes its whole answer into
+                # the reasoning channel after a tool result, leaving the reply
+                # empty. Ask again once with thinking off.
+                async for ev in self._round(None if last else schemas, think=False):
+                    if ev["type"] == "_calls":
+                        calls = ev["calls"]
+                    else:
+                        yield ev
+                text = "".join(self.round_text).strip()
+            if not calls:
+                self.round_text = []
+                self.finished = True
+                if not text:
+                    yield {"type": "error", "error": "模型沒有回傳任何內容。"}
+                    return
+                self.final_message = self.store.add_message(self.cid, "assistant", text)
+                yield {"type": "done", "message": self.final_message}
+                return
+
+            # The model asked for tools: record the request, then run each one.
+            tool_calls = [c.to_message() for c in calls]
+            self.store.add_message(self.cid, "assistant", text, meta={"tool_calls": tool_calls})
+            self.round_text = []
+            self.messages.append({"role": "assistant", "content": text or None, "tool_calls": tool_calls})
+            for call in calls:
+                async for ev in self._run_call(call):
+                    yield ev
+
+        self.finished = True   # unreachable: the last round has no tools
+
+    async def _round(self, schemas, think):
+        """One model call, as UI events plus a private {"type": "_calls"} at the end."""
+        self.round_text = []
+        calls = []
+        async for ev in self.llm.chat_events(self.messages, tools=schemas, think=think):
+            if ev.kind == "reasoning":
+                piece = self.clean(ev.data)
+                if piece:
+                    yield {"type": "thinking", "text": piece}
+            elif ev.kind == "text":
+                piece = self.clean(ev.data)
+                if piece:
+                    self.round_text.append(piece)
+                    yield {"type": "token", "text": piece}
+            elif ev.kind == "tool_calls":
+                calls = ev.data
+        yield {"type": "_calls", "calls": calls}
+
+    async def _run_call(self, call):
+        info = self.tools.get(call.name)
+        needs_confirm = self.tools.needs_confirmation(call.name)
+        yield {"type": "tool_call", "call": {
+            "id": call.id, "name": call.name,
+            "server": info.server if info else None, "tool": info.name if info else call.name,
+            "arguments": _display_args(call.arguments), "needs_confirmation": needs_confirm,
+        }}
+
+        if needs_confirm and info is not None:
+            allowed = False
+            note = NEEDS_CONFIRM_UNSUPPORTED
+            if self.confirm is not None:
+                allowed = await self.confirm({"id": call.id, "name": call.name,
+                                              "arguments": _display_args(call.arguments)})
+                note = DENIED
+            if not allowed:
+                ok, text, truncated = False, note, False
+            else:
+                outcome = await self.tools.call(call.name, call.arguments)
+                ok, text, truncated = not outcome.is_error, outcome.text, outcome.truncated
+        else:
+            outcome = await self.tools.call(call.name, call.arguments)
+            ok, text, truncated = not outcome.is_error, outcome.text, outcome.truncated
+
+        content = text if ok else f"[錯誤] {text}"
+        self.store.add_message(self.cid, "tool", content,
+                               meta={"tool_call_id": call.id, "name": call.name, "ok": ok})
+        self.messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+        summary = text if len(text) <= SUMMARY_CHARS else text[:SUMMARY_CHARS] + "…"
+        yield {"type": "tool_result", "id": call.id, "ok": ok, "summary": summary,
+               "truncated": truncated}

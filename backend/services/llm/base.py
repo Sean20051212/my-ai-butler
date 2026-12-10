@@ -31,12 +31,14 @@ class BaseLLMProvider(abc.ABC):
             f"{type(self).__name__} 不支援串流輸出（chat_stream）"
         )
 
-    def chat_events(self, messages: list, tools: list | None = None):
+    def chat_events(self, messages: list, tools: list | None = None, think: bool | None = None):
         """Async iterator of ``StreamEvent`` (text / reasoning / tool_calls / done).
 
         The agent loop's entry point: like ``chat_stream`` but also carries
         tool calls and the model's thinking. *tools* uses the OpenAI
-        ``[{"type": "function", "function": {...}}]`` schema.
+        ``[{"type": "function", "function": {...}}]`` schema. *think* turns a
+        model's reasoning mode on/off where the backend supports it (None =
+        provider default); others ignore it.
         """
         raise NotImplementedError(
             f"{type(self).__name__} 不支援工具呼叫（chat_events）"

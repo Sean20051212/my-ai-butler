@@ -53,8 +53,8 @@ echo [4/5] Starting Backend (FastAPI on 127.0.0.1:8000)...
 start "Backend - FastAPI" cmd /k "python -m uvicorn server:app --host 127.0.0.1 --port 8000 --reload"
 timeout /t 3 /nobreak >nul
 
-echo [5/5] Starting Frontend (Electron)...
-start "Frontend - Electron" cmd /k "npx electron ."
+echo [5/5] Building chat UI and starting the app (Electron)...
+start "Frontend - Electron" cmd /k "npm start"
 
 echo.
 echo All services started!

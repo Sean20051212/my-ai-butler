@@ -13,6 +13,9 @@ websockets
 openai
 ollama
 
+# Agent tools (Model Context Protocol, official SDK)
+mcp>=2.3,<3
+
 # HTTP (memory embedding calls)
 requests
 

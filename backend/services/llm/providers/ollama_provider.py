@@ -1,10 +1,11 @@
 import asyncio
 
+from ollama import AsyncClient
 from openai import OpenAI
 
-from backend.config import CHAT_MODEL, CHAT_TEMPERATURE, OLLAMA_BASE_URL
+from backend.config import CHAT_MODEL, CHAT_TEMPERATURE, OLLAMA_BASE_URL, OLLAMA_NUM_CTX
 from backend.services.llm.base import BaseLLMProvider
-from backend.services.llm.openai_compat import stream_chat_events
+from backend.services.llm.ollama_native import stream_native_events
 
 # Sentinel so a blocking generator drained in a thread can signal "no more".
 _STREAM_DONE = object()
@@ -20,6 +21,8 @@ class OllamaProvider(BaseLLMProvider):
             base_url=f"{OLLAMA_BASE_URL}/v1",
             api_key="ollama",
         )
+        # Native client for tool-using turns; created lazily (needs a running loop).
+        self._native = None
 
     def chat(self, messages: list) -> str:
         # Plain-text output ([emotion]spoken text); no JSON mode now that the
@@ -63,9 +66,11 @@ class OllamaProvider(BaseLLMProvider):
                 yield delta
 
     async def chat_events(self, messages: list, tools: list | None = None):
-        """Stream text, thinking and tool calls (see openai_compat)."""
-        async for event in stream_chat_events(
-            self._client, model=self._model, messages=messages, tools=tools,
-            temperature=CHAT_TEMPERATURE,
+        """Stream text, thinking and tool calls over the native API (see ollama_native)."""
+        if self._native is None:
+            self._native = AsyncClient(host=OLLAMA_BASE_URL)
+        async for event in stream_native_events(
+            self._native, model=self._model, messages=messages, tools=tools,
+            temperature=CHAT_TEMPERATURE, num_ctx=OLLAMA_NUM_CTX, think=True,
         ):
             yield event

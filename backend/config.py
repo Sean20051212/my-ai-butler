@@ -17,6 +17,14 @@ VISION_MODEL    = os.getenv("VISION_MODEL",    "llava")
 # Higher temperature + frequency penalty make replies less canned/robotic.
 # Tune CHAT_TEMPERATURE up (livelier, riskier) or down (safer) to taste.
 CHAT_TEMPERATURE = float(os.getenv("CHAT_TEMPERATURE", "0.7"))
+# Context window for local tool-using turns (Ollama's own default is only 4096,
+# too small once file contents or web pages are in the conversation).
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
+
+# --- Agent tools ---
+BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
+# User-added MCP servers (same format as Claude Desktop's "mcpServers").
+MCP_SERVERS_PATH = Path(os.getenv("MCP_SERVERS_PATH", str(PROJECT_DIR / "data" / "mcp_servers.json")))
 
 # --- Cloud LLM (LLM_PROVIDER=cloud) ---
 # Any OpenAI-compatible endpoint: OpenAI / DeepSeek / OpenRouter / Groq / Qwen …

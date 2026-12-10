@@ -30,6 +30,7 @@ _DEFAULTS = {
     "memory_enabled": bool(OBSIDIAN_VAULT_PATH),
     "proactive_enabled": True,                  # she may start a topic when idle
     "roleplay_enabled": False,                  # chat UI: role card vs. neutral assistant
+    "allowed_folders": [],                      # folders the file tools may read (none by default)
 }
 
 _settings = dict(_DEFAULTS)

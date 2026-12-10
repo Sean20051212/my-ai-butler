@@ -99,6 +99,15 @@ SSE 事件沿用第一階段的格式，並新增：
 
 **待處理**：Ollama 預設的 context 只有 **4096**，讀檔案或抓網頁的結果一長就會被悄悄截斷。第 3 步要調大，方法是設定 Ollama 的 `OLLAMA_CONTEXT_LENGTH`，或用 Modelfile 另外建一個模型；同時也要限制單一工具回傳的長度。
 
+## 第 3 步實作紀錄（2026-12-11）
+
+- **context 問題已解決**：本地 provider 的工具模式改走 Ollama 原生 `/api/chat`（`backend/services/llm/ollama_native.py`），每次請求都帶 `num_ctx`（`.env` 的 `OLLAMA_NUM_CTX`，預設 16384）。實測 `ollama ps` 顯示 16384，佔用 6.1GB。
+  - 不能用 OpenAI 相容端點：它會忽略 `options`。
+  - 不能用 `start.bat` 設定：使用者是用 Ollama 桌面程式在跑，start.bat 會直接跳過 Ollama 的啟動。
+- **內建工具跑在同一個程序裡**：用 MCP v2 的 `Client(MCPServer)` 連線，不開子程序，也不需要額外下載。
+- **已知限制**：網頁轉文字時，會優先取 `<main>`、`<article>` 的內容，但維基百科這類把語言清單放在 `<main>` 裡的網站，開頭仍然會有雜訊。要改善得做更完整的正文擷取，之後有需要再處理。
+- **已知限制**：`fetch_url` 是先查 DNS 確認不是內網位址，再實際連線。理論上存在 DNS rebinding 的空窗期，可以趁這段空檔把網址改指到內網；要完全防堵，必須在連線時固定使用已經檢查過的 IP。產品化時處理。
+
 ## 驗證
 
 - 自動測試：用假的模型和假的 MCP server，驗證迴圈、確認、逾時、錯誤、資料遷移。

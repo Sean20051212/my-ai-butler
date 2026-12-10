@@ -63,6 +63,13 @@ class AgentTurn:
         self.clean = clean
         self.confirm = confirm
         self.round_text: list[str] = []     # visible text of the round in progress
+        # Private data (files, mail, …) already in the conversation? Then tools
+        # that reach the internet need the user's OK (see ToolManager).
+        self.private_data_seen = any(
+            (info := tools.get(c.get("function", {}).get("name", ""))) is not None and info.private_data
+            for m in messages if m.get("role") == "assistant"
+            for c in m.get("tool_calls") or []
+        )
         self.final_message: dict | None = None
         self.finished = False
 
@@ -144,11 +151,13 @@ class AgentTurn:
 
     async def _run_call(self, call):
         info = self.tools.get(call.name)
-        needs_confirm = self.tools.needs_confirmation(call.name)
+        reason = self.tools.confirmation_reason(call.name, self.private_data_seen)
+        needs_confirm = reason is not None
         yield {"type": "tool_call", "call": {
             "id": call.id, "name": call.name,
             "server": info.server if info else None, "tool": info.name if info else call.name,
             "arguments": _display_args(call.arguments), "needs_confirmation": needs_confirm,
+            "confirm_reason": reason,
         }}
 
         if needs_confirm and info is not None:
@@ -160,7 +169,7 @@ class AgentTurn:
                 try:
                     yield {"type": "confirm_request", "id": call.id, "name": call.name,
                            "server": info.server, "tool": info.name,
-                           "description": info.description,
+                           "description": info.description, "reason": reason,
                            "arguments": _display_args(call.arguments)}
                     allowed, why = await self.confirm.wait(self.cid, call.id, future)
                 finally:
@@ -176,6 +185,8 @@ class AgentTurn:
             outcome = await self.tools.call(call.name, call.arguments)
             ok, text, truncated = not outcome.is_error, outcome.text, outcome.truncated
 
+        if ok and info is not None and info.private_data:
+            self.private_data_seen = True
         content = text if ok else f"[錯誤] {text}"
         self.store.add_message(self.cid, "tool", content,
                                meta={"tool_call_id": call.id, "name": call.name, "ok": ok})

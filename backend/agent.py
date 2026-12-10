@@ -14,6 +14,9 @@ Events yielded (on top of chat_turn's user_message / error):
     {"type": "thinking", "text": "..."}       the model's reasoning, streamed
     {"type": "token", "text": "..."}          visible reply text, streamed
     {"type": "tool_call", "call": {...}}      a tool is about to run (or be confirmed)
+    {"type": "confirm_request", "id", "name", "arguments"}
+                                              waiting for the user's yes/no
+                                              (answer: POST /conversations/{id}/confirm)
     {"type": "tool_result", "id", "ok", "summary", "truncated"}
     {"type": "done", "message": {...}}        the stored final answer
 """
@@ -21,8 +24,9 @@ Events yielded (on top of chat_turn's user_message / error):
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
+from backend.confirmations import ConfirmationBroker
 from backend.storage.conversations import ConversationStore
 from backend.tools.manager import ToolManager
 
@@ -32,9 +36,8 @@ SUMMARY_CHARS = 600          # tool output shown in the UI event (the model gets
 LIMIT_NOTE = ("（系統提示：這一輪已經使用太多次工具。請不要再呼叫工具，"
               "直接根據目前取得的資訊回答使用者，並說明還缺少哪些資訊。）")
 NEEDS_CONFIRM_UNSUPPORTED = "這個動作需要使用者同意，但目前還無法詢問使用者，所以沒有執行。請告訴使用者你原本想做什麼。"
-DENIED = "使用者拒絕了這個動作，所以沒有執行。請尊重使用者的決定，詢問是否要換個做法。"
-
-ConfirmFn = Callable[[dict], Awaitable[bool]]
+DENIED = "使用者拒絕了這個動作，所以沒有執行。請尊重使用者的決定，不要再試同樣的動作，詢問是否要換個做法。"
+TIMED_OUT = "使用者一段時間沒有回應，所以沒有執行這個動作。請告訴使用者你原本想做什麼，等使用者回來再確認。"
 
 
 def _display_args(raw: str):
@@ -51,7 +54,7 @@ class AgentTurn:
     def __init__(self, *, llm, tools: ToolManager, store: ConversationStore,
                  conversation_id: str, messages: list[dict],
                  clean: Callable[[str], str] = lambda s: s,
-                 confirm: ConfirmFn | None = None) -> None:
+                 confirm: ConfirmationBroker | None = None) -> None:
         self.llm = llm
         self.tools = tools
         self.store = store
@@ -149,12 +152,21 @@ class AgentTurn:
         }}
 
         if needs_confirm and info is not None:
-            allowed = False
-            note = NEEDS_CONFIRM_UNSUPPORTED
+            allowed, note = False, NEEDS_CONFIRM_UNSUPPORTED
             if self.confirm is not None:
-                allowed = await self.confirm({"id": call.id, "name": call.name,
-                                              "arguments": _display_args(call.arguments)})
-                note = DENIED
+                # Register first, then tell the UI, then wait: an answer can't
+                # arrive before anyone is listening for it.
+                future = self.confirm.open(self.cid, call.id)
+                try:
+                    yield {"type": "confirm_request", "id": call.id, "name": call.name,
+                           "server": info.server, "tool": info.name,
+                           "description": info.description,
+                           "arguments": _display_args(call.arguments)}
+                    allowed, why = await self.confirm.wait(self.cid, call.id, future)
+                finally:
+                    # Also reached when the user stops while the card is showing.
+                    self.confirm.discard(self.cid, call.id, future)
+                note = TIMED_OUT if why == "timeout" else DENIED
             if not allowed:
                 ok, text, truncated = False, note, False
             else:

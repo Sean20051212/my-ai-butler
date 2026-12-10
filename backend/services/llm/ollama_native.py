@@ -15,6 +15,7 @@ care which backend it talks to.
 from __future__ import annotations
 
 import json
+import uuid
 
 from backend.services.llm.openai_compat import StreamEvent, ToolCall
 
@@ -72,7 +73,9 @@ async def stream_native_events(client, *, model: str, messages: list, tools: lis
         for tc in msg.tool_calls or []:
             args = tc.function.arguments
             calls.append(ToolCall(
-                id=f"call_{len(calls)}",
+                # Ollama doesn't send ids; make them unique across rounds so the
+                # UI and the confirmation flow can't mix up two calls.
+                id=f"call_{uuid.uuid4().hex[:12]}",
                 name=tc.function.name,
                 arguments=args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False),
             ))

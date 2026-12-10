@@ -11,6 +11,7 @@ import backend.conversation as convo_mod
 from backend import runtime_config
 from backend.app import app
 from backend.chat_turn import stream_reply, to_llm_messages
+from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
 from backend.services.llm.openai_compat import StreamEvent, ToolCall
 from backend.storage.conversations import ConversationStore
@@ -81,14 +82,19 @@ def assistant_mode(monkeypatch):
     written.clear()
 
 
-async def _turn(store, llm, monkeypatch, confirm=None, text_in="幫我查"):
+async def _turn(store, llm, monkeypatch, confirm=None, text_in="幫我查", answer=None):
+    """Run a turn; with *answer* set, reply to every confirm_request like the UI would."""
     monkeypatch.setattr(convo_mod, "llm_provider", llm)
     m = ToolManager({"demo": srv})
     await m.start()
     try:
         c = store.create()
-        events = [e async for e in stream_reply(store, c["id"], text_in, CharacterState(), None,
-                                                tools=m, confirm=confirm)]
+        events = []
+        async for e in stream_reply(store, c["id"], text_in, CharacterState(), None,
+                                    tools=m, confirm=confirm):
+            events.append(e)
+            if e["type"] == "confirm_request" and answer is not None:
+                assert confirm.answer(c["id"], e["id"], answer)
         return c["id"], events
     finally:
         await m.close()
@@ -172,24 +178,102 @@ def test_confirmation_needed_without_ui_is_refused(store, monkeypatch):
     assert result["ok"] is False and written == []
 
 
-def test_confirmation_callback_decides(store, monkeypatch):
-    asked = []
-
-    async def yes(request):
-        asked.append(request)
-        return True
-
+def test_approved_confirmation_runs_the_tool(store, monkeypatch):
+    broker = ConfirmationBroker()
     llm = ScriptedLLM([[tool("demo__save", {"text": "筆記"})], [text("存好了")]])
-    asyncio.run(_turn(store, llm, monkeypatch, confirm=yes))
-    assert written == ["筆記"] and asked[0]["arguments"] == {"text": "筆記"}
+    _, events = asyncio.run(_turn(store, llm, monkeypatch, confirm=broker, answer=True))
+    assert types(events) == ["user_message", "tool_call", "confirm_request", "tool_result", "token", "done"]
+    req = events[2]
+    assert req["arguments"] == {"text": "筆記"} and req["tool"] == "save" and req["description"]
+    assert written == ["筆記"] and events[3]["ok"] is True
+    assert broker.pending(events[0]["message"]["conversation_id"]) == []
 
-    async def no(request):
-        return False
 
+def test_denied_confirmation_skips_the_tool(store, monkeypatch):
+    broker = ConfirmationBroker()
     llm = ScriptedLLM([[tool("demo__save", {"text": "不要"})], [text("好，不存")]])
-    _, events = asyncio.run(_turn(store, llm, monkeypatch, confirm=no))
-    assert written == ["筆記"]
-    assert "拒絕" in next(e for e in events if e["type"] == "tool_result")["summary"]
+    _, events = asyncio.run(_turn(store, llm, monkeypatch, confirm=broker, answer=False))
+    result = next(e for e in events if e["type"] == "tool_result")
+    assert written == [] and result["ok"] is False and "拒絕" in result["summary"]
+
+
+def test_confirmation_timeout_counts_as_no(store, monkeypatch):
+    import backend.confirmations as conf_mod
+    monkeypatch.setattr(conf_mod, "CONFIRM_TIMEOUT", 0.05)
+    broker = ConfirmationBroker()
+    llm = ScriptedLLM([[tool("demo__save", {"text": "x"})], [text("你沒回應")]])
+    _, events = asyncio.run(_turn(store, llm, monkeypatch, confirm=broker))
+    result = next(e for e in events if e["type"] == "tool_result")
+    assert written == [] and "沒有回應" in result["summary"]
+
+
+def test_stop_while_waiting_for_confirmation(store, monkeypatch):
+    broker = ConfirmationBroker()
+    llm = ScriptedLLM([[text("我來存"), tool("demo__save", {"text": "x"})]])
+    monkeypatch.setattr(convo_mod, "llm_provider", llm)
+
+    async def go():
+        m = ToolManager({"demo": srv})
+        await m.start()
+        c = store.create()
+        gen = stream_reply(store, c["id"], "存", CharacterState(), None, tools=m, confirm=broker)
+        async for e in gen:
+            if e["type"] == "confirm_request":
+                req = e
+                break
+        await gen.aclose()                       # user pressed stop
+        await m.close()
+        return c["id"], req
+
+    cid, req = asyncio.run(go())
+    assert written == []
+    assert broker.pending(cid) == [] and broker.answer(cid, req["id"], True) is False
+    # History stays loadable for the next turn (the unanswered request is dropped).
+    assert to_llm_messages(store.messages(cid)) == [
+        {"role": "user", "content": "存"}, {"role": "assistant", "content": "我來存"}]
+
+
+def test_broker_answers_only_once():
+    async def go():
+        b = ConfirmationBroker()
+        fut = b.open("c", "r")
+        assert b.answer("c", "r", True) is True
+        assert b.answer("c", "r", False) is False
+        assert await b.wait("c", "r", fut) == (True, "approved")
+        assert b.answer("c", "unknown", True) is False
+    asyncio.run(go())
+
+
+def test_api_confirmation_round_trip(monkeypatch, tmp_path):
+    """Full HTTP flow with the built-in write tool: stream waits, /confirm resumes it."""
+    import threading
+    monkeypatch.setitem(runtime_config._settings, "allowed_folders", [str(tmp_path)])
+    target = tmp_path / "todo.txt"
+    llm = ScriptedLLM([[tool("files__write_text_file", {"path": str(target), "content": "買牛奶"})],
+                       [text("存好了")]])
+    monkeypatch.setattr(convo_mod, "llm_provider", llm)
+    with TestClient(app) as client:
+        cid = client.post("/conversations").json()["id"]
+        events = []
+
+        def read():
+            with client.stream("POST", f"/conversations/{cid}/messages", json={"content": "存"}) as r:
+                events.extend(json.loads(l[6:]) for l in r.iter_lines() if l.startswith("data: "))
+
+        t = threading.Thread(target=read)
+        t.start()
+        broker = client.app.state.confirmations
+        for _ in range(250):
+            if broker.pending(cid):
+                break
+            threading.Event().wait(0.02)
+        call_id = broker.pending(cid)[0]
+        assert client.post(f"/conversations/{cid}/confirm", json={"id": "wrong", "approve": True}).status_code == 404
+        assert client.post(f"/conversations/{cid}/confirm", json={"id": call_id, "approve": True}).status_code == 200
+        t.join(timeout=10)
+    assert target.read_text(encoding="utf-8") == "買牛奶"
+    assert [e["type"] for e in events] == ["user_message", "tool_call", "confirm_request",
+                                           "tool_result", "token", "done"]
 
 
 def test_stop_during_a_round_keeps_visible_text(store, monkeypatch):

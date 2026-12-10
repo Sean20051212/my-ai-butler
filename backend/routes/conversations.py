@@ -8,6 +8,8 @@ DELETE /conversations/{id}             → delete it and its messages → 204
 GET    /conversations/{id}/messages    → its messages, oldest first
 POST   /conversations/{id}/messages    → send a message; the reply streams back
                                          as Server-Sent Events (see backend.chat_turn)
+POST   /conversations/{id}/confirm     → answer a pending "may I run this tool?"
+                                         {"id": <tool call id>, "approve": true|false}
 """
 
 import json
@@ -32,6 +34,11 @@ class ConversationRename(BaseModel):
 
 class MessageIn(BaseModel):
     content: str
+
+
+class ConfirmIn(BaseModel):
+    id: str
+    approve: bool
 
 
 def _store(request: Request) -> ConversationStore:
@@ -100,7 +107,8 @@ async def send_message(conversation_id: str, body: MessageIn, request: Request):
 
     events = stream_reply(store, conversation_id, text,
                           request.app.state.character, request.app.state.memory,
-                          tools=getattr(request.app.state, "tools", None))
+                          tools=getattr(request.app.state, "tools", None),
+                          confirm=getattr(request.app.state, "confirmations", None))
 
     async def body_iter():
         try:
@@ -111,3 +119,11 @@ async def send_message(conversation_id: str, body: MessageIn, request: Request):
 
     return StreamingResponse(body_iter(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/{conversation_id}/confirm")
+def confirm_tool(conversation_id: str, body: ConfirmIn, request: Request):
+    broker = getattr(request.app.state, "confirmations", None)
+    if broker is None or not broker.answer(conversation_id, body.id, body.approve):
+        raise HTTPException(status_code=404, detail="這個確認已經失效（可能已逾時、已回答或已停止）。")
+    return {"ok": True}

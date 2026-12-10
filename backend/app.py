@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH
+from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
 from backend.routes.chat import router as chat_router
 from backend.routes.conversations import router as conversations_router
@@ -22,6 +23,7 @@ async def lifespan(app: FastAPI):
     app.state.memory    = MemoryService()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
     app.state.tools = ToolManager(builtin_servers(), MCP_SERVERS_PATH)
+    app.state.confirmations = ConfirmationBroker()
     await app.state.tools.start()
     print("Hiyori is ready.")
     yield

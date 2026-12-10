@@ -42,7 +42,10 @@ from cosyvoice.cli.cosyvoice import CosyVoice2
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 # ── 設定 ────────────────────────────────────────────────────────────────────
-HOST = "0.0.0.0"
+# 只接受本機連線。Windows 透過 WSL 的 localhost 轉送仍連得到（2026-12-11 實測：
+# WSL 內綁 127.0.0.1 的服務，Windows curl http://localhost:<port> 回 200）。
+# 綁 0.0.0.0 的話，WSL 改成 mirrored 網路模式時同一個區網的人也能呼叫它。
+HOST = os.getenv("BUTLER_TTS_HOST", "127.0.0.1")
 PORT = int(os.getenv("BUTLER_TTS_PORT", "9880"))
 MODEL_DIR = "pretrained_models/CosyVoice2-0.5B-fukalos-final"
 # zero-shot 參考音檔與其對應文本（docs/PROJECT-NOTES.md 第 1 章指定，簡體）

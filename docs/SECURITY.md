@@ -1,0 +1,40 @@
+# 安全設計
+
+> 2026-12-11 建立。新增工具、API 或視窗時，先讀這份文件，確認沒有破壞下面的保護。
+
+my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事曆。所以要防的不只是外部攻擊，還有「**AI 被網頁或文件裡夾帶的指令操控**」（prompt injection）。
+
+## 目前的防護
+
+| 威脅 | 防護 | 程式位置 |
+|---|---|---|
+| 瀏覽器裡的惡意網頁呼叫本機後端（讀對話、操作 AI、替你按「允許」） | 每個請求都必須帶隨機通行碼。通行碼存在 `data/auth_token`，網頁讀不到本機檔案。HTTP 用 `X-Butler-Token` 標頭，WebSocket 用 `?token=` | `backend/auth.py` |
+| 同一個區網的其他電腦連進來 | 後端只監聽 `127.0.0.1`；語音合成服務預設也只監聽 `127.0.0.1` | `start.bat`、`tts_service/butler_tts_server.py` |
+| AI 改動東西（寫檔，之後還有寄信、建立行程） | 沒有標示「唯讀」的工具，一律先跳出確認，等使用者允許。逾時、按停止都視同拒絕 | `backend/agent.py`、`backend/confirmations.py` |
+| AI 讀了私人資料後，被誘導送到外部（例如「讀筆記，再 fetch https://x/?d=筆記內容」） | 只要對話中出現過私人資料（檔案、外部 MCP server 的結果），之後所有會連外的工具都要先確認，確認卡片會標示原因 `outbound` | `ToolManager.confirmation_reason` |
+| 回答裡的圖片網址偷偷把資料帶出去 | 介面不自動載入 Markdown 圖片，改成顯示連結；正式版的 CSP 也禁止載入外部圖片 | `ui/src/components/Markdown.tsx`、`ui/vite.config.ts` |
+| AI 讀到授權範圍以外的檔案 | 檔案工具只能存取使用者授權的資料夾（預設沒有任何資料夾）。路徑會先解析成真實路徑，`..` 和捷徑都會被展開後再檢查 | `backend/tools/builtin/files.py` |
+| AI 被誘導存取本機服務（SSRF） | `fetch_url` 只接受公開網路的 http(s) 位址。每次轉址後都重新檢查 | `backend/tools/builtin/web.py` |
+| 視窗被導到外部網頁（角色視窗有 Node.js 權限，載入外部內容等於能執行任何程式） | 所有視窗都禁止離開本機頁面；外部連結改用系統瀏覽器開啟。主視窗另外開啟 sandbox 和 contextIsolation | `main.js` |
+| 模型輸出被當成 HTML 插入畫面 | 聊天介面的 Markdown 不渲染原始 HTML；舊角色視窗只用 `textContent` | `ui/src/components/Markdown.tsx` |
+| 機密資料進入 git | `.env`、`data/`（設定、通行碼、對話紀錄）都已加入 gitignore。2026-12-11 掃描過完整 git 歷史，沒有任何 API key | `.gitignore` |
+
+## 已知、尚未處理
+
+| 項目 | 風險 | 打算怎麼處理 |
+|---|---|---|
+| API key 以明文存在 `data/settings.json` | 能讀取你檔案的程式都能拿到 key | 產品化時改用 Windows 的加密儲存機制（Electron `safeStorage` 或 DPAPI） |
+| `fetch_url` 的 DNS rebinding | 攻擊者可以利用「檢查 DNS」和「實際連線」之間的空檔，把網址改指到內網 | 連線時固定使用已經檢查過的 IP |
+| 角色視窗、舊設定視窗用 `nodeIntegration` + `webSecurity: false` | 已禁止導航，風險降低；但只要出現一個 XSS，就等於能在電腦上執行程式 | 改成 preload + contextIsolation，跟主視窗一樣 |
+| 螢幕感知的內容會送到語言模型 | 使用雲端模型時，螢幕上的文字會一起傳給雲端服務 | 讓使用者選擇；使用雲端模型時預設關閉 |
+| Electron 41 有已知漏洞（`npm audit`） | 大多跟擴充功能、USB、macOS 有關，本程式用不到這些功能 | 獨立升級到 Electron 45，並測試角色視窗 |
+| 自訂 MCP server（`data/mcp_servers.json`）會執行設定檔裡的指令 | 能改這個檔案的人，就能讓程式執行任何指令 | 之後若用介面新增 server，必須經過通行碼驗證，並在新增時明確警告使用者 |
+
+## 新增功能時的規則
+
+- **新的 API 路由**：不需要另外處理，通行碼 middleware 會自動套用。不要為任何路由開例外。
+- **新的工具**：
+  - 正確標示 `read_only_hint`、`open_world_hint`。沒有標示的工具，會被當成「會改動東西、會連外」。
+  - 回傳私人資料的內建 server，不要加進 `PUBLIC_DATA_SERVERS`。
+- **新的視窗**：用 preload + `contextIsolation: true` + `sandbox: true`，不要開 `nodeIntegration`。
+- **不要把通行碼寫進前端建置檔**：`VITE_API_TOKEN` 只用在開發時，從瀏覽器測試。

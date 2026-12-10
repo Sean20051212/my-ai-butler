@@ -60,3 +60,6 @@ AUDIO_CACHE_DIR = Path(os.getenv("AUDIO_CACHE_DIR", str(PROJECT_DIR / "cache" / 
 OBSIDIAN_VAULT_PATH = os.getenv("OBSIDIAN_VAULT_PATH", "")
 EMBED_MODEL         = os.getenv("EMBED_MODEL",         "nomic-embed-text")
 CHROMA_DB_PATH      = Path(os.getenv("CHROMA_DB_PATH", str(PROJECT_DIR / "data" / "chroma")))
+
+# --- Chat conversations (SQLite) ---
+CONVERSATIONS_DB_PATH = Path(os.getenv("CONVERSATIONS_DB_PATH", str(PROJECT_DIR / "data" / "conversations.db")))

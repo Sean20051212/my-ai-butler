@@ -12,3 +12,10 @@ def _no_real_memory_writes(monkeypatch):
     personal memory files and index it for retrieval.
     """
     monkeypatch.setitem(runtime_config._settings, "memory_enabled", False)
+
+
+@pytest.fixture(autouse=True)
+def _temp_conversations_db(monkeypatch, tmp_path):
+    """Point the app's conversation store at a throwaway file, never data/."""
+    import backend.app as app_mod
+    monkeypatch.setattr(app_mod, "CONVERSATIONS_DB_PATH", tmp_path / "conversations.db")

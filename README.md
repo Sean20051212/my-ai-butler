@@ -4,7 +4,7 @@
 
 **一個跑在你自己電腦上、能幫你操作電腦和處理工作的 AI 助理。** 可以選擇加上會說話、有表情的 Live2D 角色。
 
-> 🚧 **開發中**：已有可用的聊天介面、語音對話、Live2D 角色、長期記憶和螢幕感知；下一步是讓它能使用工具、真正幫你做事。各項功能的完成程度見下方[現況](#現況)。
+> 🚧 **開發中**：已有可用的聊天介面，助理會自己查時間、讀網頁、讀寫你授權的資料夾，改動東西前先問你；另有語音對話、Live2D 角色、長期記憶。下一步是連接 Gmail 和 Google 日曆。各項功能的完成程度見下方[現況](#現況)。
 
 ## 為什麼做這個
 
@@ -24,10 +24,11 @@
 | Live2D 角色：對嘴、表情、視線追蹤 | ✅ 完成 |
 | 長期記憶：Obsidian 筆記 + ChromaDB 向量檢索 | ✅ 完成（基本版） |
 | 螢幕感知：網頁 DOM → 桌面無障礙樹 → 截圖辨識 | ✅ 完成 |
-| 本地模型與雲端模型（OpenAI 相容 API）切換 | ✅ 完成 |
+| 本地模型（建議 `qwen3.5:9b`）與雲端模型（OpenAI 相容 API）切換 | ✅ 完成 |
 | 聊天介面：對話列表、Markdown、逐字串流、停止生成、對話保存、模型切換 | ✅ 完成 |
 | 角色扮演開關：一般助理 ↔ 角色模式（開啟 Live2D 角色視窗） | ✅ 完成 |
-| 思考循環與工具使用（MCP） | 📋 規劃中 |
+| 思考循環與工具使用（MCP）：查時間、讀網頁、搜尋、讀寫授權資料夾 | ✅ 完成（搜尋需 Brave API key） |
+| 安全機制：改動前確認、私人資料外送前確認、本機通行碼 | ✅ 完成，見 [docs/SECURITY.md](docs/SECURITY.md) |
 | 連接 Gmail、Google Calendar 等應用程式 | 📋 規劃中 |
 | 分層記憶：使用者事實、做過的事、進行中的任務 | 📋 規劃中 |
 | 自訂角色：上傳 Live2D／圖片／GIF、角色卡編輯器 | 📋 規劃中 |
@@ -85,7 +86,7 @@ venv\Scripts\activate
 pip install -r requirements.txt
 npm install
 
-ollama pull qwen2.5:7b
+ollama pull qwen3.5:9b
 ollama pull nomic-embed-text
 
 copy .env.example .env
@@ -116,6 +117,8 @@ npm run dev
 |---|---|
 | 雲端模型 | 左下角 ⚙ 設定 → 外部模型 → 新增；或在 `.env` 設 `LLM_PROVIDER=cloud` |
 | 角色扮演 | ⚙ 設定 → 角色扮演，開啟後會打開 Live2D 角色視窗 |
+| 讓助理讀寫檔案 | ⚙ 設定 → 連接的應用程式 → 加入資料夾（預設不能碰任何檔案） |
+| 網路搜尋 | 申請 [Brave Search API](https://brave.com/search/api/) key，填進 `.env` 的 `BRAVE_API_KEY` |
 | 長期記憶、語音輸入、螢幕感知（網頁、桌面） | `pip install -r requirements-optional.txt`；長期記憶還要在 `.env` 設 `OBSIDIAN_VAULT_PATH`（任何資料夾都可以） |
 
 ### 目前的限制（之後的「產品化」階段會處理）
@@ -155,6 +158,8 @@ start.bat         一鍵啟動
 ## 文件
 
 - [docs/STATUS.md](docs/STATUS.md)：專案現況，寫給第一次接觸的工程師
+- [docs/SECURITY.md](docs/SECURITY.md)：安全設計與新增功能時的規則
+- [docs/plan-phase2-agent.md](docs/plan-phase2-agent.md)：思考循環與 MCP 工具的設計與實測紀錄
 - [docs/PROJECT-NOTES.md](docs/PROJECT-NOTES.md)：語音微調、串流管線、對話自然度等開發筆記
 - [CHANGELOG.md](CHANGELOG.md)：更新紀錄
 

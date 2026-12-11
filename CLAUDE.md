@@ -20,7 +20,10 @@
 1. [x] **新聊天介面**（2026-12-11 完成，分支 `feat/app-shell`，待使用者在 Electron 實機驗收）
    - 後端：SQLite 對話儲存（`backend/storage/conversations.py`）、SSE 串流 API（`backend/chat_turn.py`、`backend/routes/conversations.py`）。
    - 前端：`ui/` 的 React 主視窗，包含對話列表、Markdown 串流、設定頁、角色扮演開關。
-2. [ ] **大腦**：思考循環加上 MCP client。先接檔案系統和網路搜尋，再接 Gmail、Calendar（Google OAuth 憑證需要使用者自己申請）。
+2. [ ] **大腦**（分支 `feat/agent-loop`，計畫與實測見 `docs/plan-phase2-agent.md`）
+   - [x] 思考循環（`backend/agent.py`）、MCP 工具管理（`backend/tools/`）、內建 files／web／clock、確認機制（`backend/confirmations.py`）、介面
+   - [x] 安全修正：本機通行碼、私人資料外送確認等（`docs/SECURITY.md`，**新增工具／路由／視窗前必讀**）
+   - [ ] Google Calendar、Gmail（官方遠端 MCP server，需要使用者申請 OAuth 憑證）
 3. [ ] **記憶**：分層記憶，取代單純對聊天紀錄做 RAG。
 4. [ ] **角色系統**：上傳 Live2D、圖片、GIF，提供角色卡編輯器，預設角色改用可商用的素材。
 5. [ ] **產品化**：

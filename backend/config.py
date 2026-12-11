@@ -29,6 +29,9 @@ SETTINGS_PATH = Path(os.getenv("SETTINGS_PATH", str(PROJECT_DIR / "data" / "sett
 # Local access token shared with the Electron app (see backend/auth.py).
 AUTH_TOKEN_PATH = Path(os.getenv("AUTH_TOKEN_PATH", str(PROJECT_DIR / "data" / "auth_token")))
 
+# Copy of the backend console (see backend/logfile.py). Empty = don't write a file.
+BACKEND_LOG_PATH = os.getenv("BACKEND_LOG_PATH", str(PROJECT_DIR / "logs" / "backend.log")).strip()
+
 # User-added MCP servers (same format as Claude Desktop's "mcpServers").
 MCP_SERVERS_PATH = Path(os.getenv("MCP_SERVERS_PATH", str(PROJECT_DIR / "data" / "mcp_servers.json")))
 

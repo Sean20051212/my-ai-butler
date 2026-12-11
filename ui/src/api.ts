@@ -205,6 +205,17 @@ export const deleteCloudProvider = (name: string) =>
 
 export const getTools = () => request<ToolsStatus>('/tools');
 
+export interface GoogleStatus {
+  configured: boolean;
+  services: { name: string; label: string; connected: boolean; status: string | null }[];
+  login: { pending: boolean; result: string | null } | null;
+}
+
+export const getGoogle = () => request<GoogleStatus>('/google');
+export const connectGoogle = (services: string[]) =>
+  request<{ auth_url: string }>('/google/connect', { method: 'POST', body: JSON.stringify({ services }) });
+export const disconnectGoogle = () => request<GoogleStatus>('/google/disconnect', { method: 'POST' });
+
 /** Answer a pending "may I run this tool?" question. */
 export const answerConfirmation = (conversationId: string, id: string, approve: boolean) =>
   request<{ ok: boolean }>(`/conversations/${conversationId}/confirm`, {

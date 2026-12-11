@@ -36,3 +36,12 @@ def _no_auth_unless_tested(monkeypatch, tmp_path):
 def _temp_settings_file(monkeypatch, tmp_path):
     """Settings changes made by tests must never be saved over data/settings.json."""
     monkeypatch.setattr(runtime_config, "_PATH", tmp_path / "settings.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_google(monkeypatch, tmp_path):
+    """Never touch the user's Google token or use the OAuth client from .env."""
+    from backend import config
+    monkeypatch.setattr(config, "GOOGLE_TOKEN_PATH", tmp_path / "google_token.json")
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "")
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_SECRET", "")

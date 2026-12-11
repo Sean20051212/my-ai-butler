@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import GoogleSection from './GoogleSection';
 import {
   ApiError,
   addCloudProvider,
@@ -9,7 +10,9 @@ import {
   type ToolsStatus,
 } from '../api';
 
-const SERVER_NAMES: Record<string, string> = { files: '檔案', web: '網頁與搜尋', clock: '時間' };
+const SERVER_NAMES: Record<string, string> = {
+  files: '檔案', web: '網頁與搜尋', clock: '時間', calendar: 'Google 日曆', gmail: 'Gmail',
+};
 
 interface Props {
   settings: Settings | null;
@@ -29,7 +32,8 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
   const [folderInput, setFolderInput] = useState('');
 
   useEffect(() => { setLocalModel(settings?.chat_model ?? ''); }, [settings?.chat_model]);
-  useEffect(() => { getTools().then(setTools).catch(() => setTools(null)); }, []);
+  const loadTools = () => { getTools().then(setTools).catch(() => setTools(null)); };
+  useEffect(loadTools, []);
 
   if (!settings) {
     return <div className="settings"><div className="settings-inner"><h2>設定</h2><p className="note">正在載入設定…</p></div></div>;
@@ -199,6 +203,9 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
             <p className="desc">到 Brave Search API 申請 key，填進專案的 .env（BRAVE_API_KEY=…）後重新啟動後端。沒有設定時，助理仍可讀取你給的網址。</p>
           )}
 
+          <h3 style={{ marginTop: 12 }}>Google 日曆與 Gmail</h3>
+          <GoogleSection onToolsChanged={loadTools} />
+
           <h3 style={{ marginTop: 12 }}>工具服務</h3>
           {tools ? (
             <ul className="provider-list">
@@ -216,7 +223,7 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
               })}
             </ul>
           ) : <p className="note">讀取不到工具狀態。</p>}
-          <p className="desc">要加入其他 MCP 服務（例如 GitHub、Notion），編輯 data/mcp_servers.json（格式與 Claude Desktop 相同），再重新啟動後端。Gmail、Google 日曆之後會在這裡直接連接。</p>
+          <p className="desc">要加入其他 MCP 服務（例如 GitHub、Notion），編輯 data/mcp_servers.json（格式與 Claude Desktop 相同），再重新啟動後端。</p>
         </section>
 
         <section className="card">

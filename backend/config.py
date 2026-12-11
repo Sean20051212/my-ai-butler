@@ -32,6 +32,13 @@ AUTH_TOKEN_PATH = Path(os.getenv("AUTH_TOKEN_PATH", str(PROJECT_DIR / "data" / "
 # Copy of the backend console (see backend/logfile.py). Empty = don't write a file.
 BACKEND_LOG_PATH = os.getenv("BACKEND_LOG_PATH", str(PROJECT_DIR / "logs" / "backend.log")).strip()
 
+# Google (Calendar / Gmail) — an OAuth client of type "Desktop app" with
+# "Use this client for an AI-powered agent" ticked. Blank = Google not offered.
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+# The user's Google refresh token after they connect (never commit this file).
+GOOGLE_TOKEN_PATH = Path(os.getenv("GOOGLE_TOKEN_PATH", str(PROJECT_DIR / "data" / "google_token.json")))
+
 # User-added MCP servers (same format as Claude Desktop's "mcpServers").
 MCP_SERVERS_PATH = Path(os.getenv("MCP_SERVERS_PATH", str(PROJECT_DIR / "data" / "mcp_servers.json")))
 

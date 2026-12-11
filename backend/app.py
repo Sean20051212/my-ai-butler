@@ -9,11 +9,13 @@ from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
 from backend.routes.chat import router as chat_router
 from backend.routes.conversations import router as conversations_router
+from backend.routes.google import router as google_router
 from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
 from backend.routes.ws import router as ws_router
 from backend.services.memory import MemoryService
 from backend.storage.conversations import ConversationStore
+from backend.tools.google import GoogleConnector
 from backend.tools.manager import ToolManager, builtin_servers
 
 
@@ -27,12 +29,15 @@ async def lifespan(app: FastAPI):
     app.state.tools = ToolManager(builtin_servers(), MCP_SERVERS_PATH)
     app.state.confirmations = ConfirmationBroker()
     await app.state.tools.start()
-    print("Hiyori is ready.")
+    app.state.google = GoogleConnector(app.state.tools)
+    await app.state.google.sync()          # reconnect Calendar / Gmail if signed in
+    print("my-ai-butler is ready.")
     yield
     # ── Shutdown ───────────────────────────────────────────────────────
+    await app.state.google.close()
     await app.state.tools.close()
     app.state.conversations.close()
-    print("Hiyori shutting down.")
+    print("my-ai-butler shutting down.")
 
 
 app = FastAPI(title="my-ai-butler", lifespan=lifespan)
@@ -55,3 +60,4 @@ app.include_router(ws_router)
 app.include_router(settings_router)
 app.include_router(conversations_router)
 app.include_router(tools_router)
+app.include_router(google_router)

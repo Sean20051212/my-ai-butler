@@ -17,6 +17,7 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
 | AI 被誘導存取本機服務（SSRF） | `fetch_url` 只接受公開網路的 http(s) 位址。每次轉址後都重新檢查 | `backend/tools/builtin/web.py` |
 | 視窗被導到外部網頁（角色視窗有 Node.js 權限，載入外部內容等於能執行任何程式） | 所有視窗都禁止離開本機頁面；外部連結改用系統瀏覽器開啟。主視窗另外開啟 sandbox 和 contextIsolation | `main.js` |
 | 模型輸出被當成 HTML 插入畫面 | 聊天介面的 Markdown 不渲染原始 HTML；舊角色視窗只用 `textContent` | `ui/src/components/Markdown.tsx` |
+| Google 登入被冒用（別人把自己的授權碼送進來，或攔截授權碼） | 登入時只在 `127.0.0.1` 開一次性的接收埠，用隨機 `state` 驗證回呼，並使用 PKCE；5 分鐘內沒完成就關閉。Google 的工具一律視為私人資料，只開 `v1self` 端點（不能寄信、不能刪行程） | `backend/tools/google.py` |
 | log 檔洩漏密鑰 | `logs/backend.log` 寫入前會遮掉 `token=` 後面的值、`sk-` 開頭的 key 和 Bearer 憑證；`logs/` 已加入 gitignore | `backend/logfile.py` |
 | 機密資料進入 git | `.env`、`data/`（設定、通行碼、對話紀錄）都已加入 gitignore。2026-12-11 掃描過完整 git 歷史，沒有任何 API key | `.gitignore` |
 
@@ -24,7 +25,7 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
 
 | 項目 | 風險 | 打算怎麼處理 |
 |---|---|---|
-| API key 以明文存在 `data/settings.json` | 能讀取你檔案的程式都能拿到 key | 產品化時改用 Windows 的加密儲存機制（Electron `safeStorage` 或 DPAPI） |
+| API key、Google refresh token 以明文存在 `data/settings.json`、`data/google_token.json` | 能讀取你檔案的程式都能拿到 key，或用 token 讀你的信 | 產品化時改用 Windows 的加密儲存機制（Electron `safeStorage` 或 DPAPI） |
 | `fetch_url` 的 DNS rebinding | 攻擊者可以利用「檢查 DNS」和「實際連線」之間的空檔，把網址改指到內網 | 連線時固定使用已經檢查過的 IP |
 | 角色視窗、舊設定視窗用 `nodeIntegration` + `webSecurity: false` | 已禁止導航，風險降低；但只要出現一個 XSS，就等於能在電腦上執行程式 | 改成 preload + contextIsolation，跟主視窗一樣 |
 | 螢幕感知的內容會送到語言模型 | 使用雲端模型時，螢幕上的文字會一起傳給雲端服務 | 讓使用者選擇；使用雲端模型時預設關閉 |

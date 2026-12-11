@@ -28,7 +28,7 @@ MAX_SEARCH_VISITS = 20_000         # stop walking huge trees
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
-server = MCPServer("files", instructions="存取使用者授權的本機資料夾。")
+server = MCPServer("files", instructions="存取使用者授權的本機資料夾。", log_level="WARNING")
 
 
 def allowed_roots() -> list[Path]:

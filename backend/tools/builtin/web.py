@@ -34,7 +34,7 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) my-ai-butler/0.1"
 
 READ_WEB = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
-server = MCPServer("web", instructions="搜尋網路、讀取網頁內容。")
+server = MCPServer("web", instructions="搜尋網路、讀取網頁內容。", log_level="WARNING")
 
 
 # ── page fetching ───────────────────────────────────────────────────

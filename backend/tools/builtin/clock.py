@@ -7,7 +7,7 @@ from datetime import datetime
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-server = MCPServer("clock", instructions="取得目前的日期與時間。")
+server = MCPServer("clock", instructions="取得目前的日期與時間。", log_level="WARNING")
 
 _WEEKDAYS = "一二三四五六日"
 

@@ -38,6 +38,11 @@ _NAME_OK = re.compile(r"[^A-Za-z0-9_-]")
 # ship the data off (e.g. "read the notes, then fetch https://x/?d=<notes>").
 PUBLIC_DATA_SERVERS = {"web", "clock"}
 
+# Servers whose output can't carry instructions from strangers. Everything else
+# (web pages, mail, calendar invites, files, external servers) may contain text
+# written by someone else, i.e. a possible prompt injection.
+TRUSTED_OUTPUT_SERVERS = {"clock", "memory"}
+
 
 def qualify(server: str, tool: str) -> str:
     name = f"{_NAME_OK.sub('_', server)}__{_NAME_OK.sub('_', tool)}"
@@ -55,6 +60,7 @@ class ToolInfo:
     destructive: bool
     open_world: bool = True       # talks to the outside world (MCP default: yes)
     private_data: bool = True     # its results may be the user's private data
+    untrusted_output: bool = True  # its results may contain text written by others
 
     def openai_schema(self) -> dict:
         return {"type": "function", "function": {
@@ -234,6 +240,7 @@ class ToolManager:
                     and not bool(ann and ann.read_only_hint),
                     open_world=bool(ann is None or ann.open_world_hint is not False),
                     private_data=name not in PUBLIC_DATA_SERVERS,
+                    untrusted_output=name not in TRUSTED_OUTPUT_SERVERS,
                 )
                 server.tools[info.qualified] = info
             cursor = getattr(listing, "next_cursor", None)
@@ -273,22 +280,27 @@ class ToolManager:
         entry = self._tools.get(qualified)
         return entry[1] if entry else None
 
-    def confirmation_reason(self, qualified: str, private_data_seen: bool = False) -> str | None:
+    def confirmation_reason(self, qualified: str, private_data_seen: bool = False,
+                            untrusted_seen: bool = True) -> str | None:
         """Why the user must approve this call, or None if it may just run.
 
         "changes"  — not declared read-only (writes, sends, deletes; unknown → ask)
-        "outbound" — reaches the outside world after private data entered the
-                     conversation, so it could leak that data
+        "outbound" — reaches the outside world while the conversation holds both
+                     private data and text written by others. A leak needs all
+                     three: something to steal, an injected instruction asking
+                     for it, and a way out. (The agent further exempts payloads
+                     the model didn't compose, e.g. a URL quoted verbatim.)
         """
         info = self.get(qualified)
         if info is None or not info.read_only:
             return "changes"
-        if private_data_seen and info.open_world:
+        if private_data_seen and untrusted_seen and info.open_world:
             return "outbound"
         return None
 
-    def needs_confirmation(self, qualified: str, private_data_seen: bool = False) -> bool:
-        return self.confirmation_reason(qualified, private_data_seen) is not None
+    def needs_confirmation(self, qualified: str, private_data_seen: bool = False,
+                           untrusted_seen: bool = True) -> bool:
+        return self.confirmation_reason(qualified, private_data_seen, untrusted_seen) is not None
 
     # ── calls ───────────────────────────────────────────────────────
 

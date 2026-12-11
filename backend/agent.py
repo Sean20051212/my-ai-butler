@@ -48,15 +48,16 @@ def _display_args(raw: str):
         return raw
 
 
-# Tools whose only outbound payload is the URL they fetch. When that URL comes
-# word for word from the user's own messages, fetching it can't carry private
-# data out (an injected instruction would have to build a new URL), so the
-# outbound confirmation is skipped.
+# Tools whose only outbound payload is the URL they fetch. When that URL is
+# quoted word for word from the user's messages or from public results (search
+# hits, web pages), fetching it can't carry private data out: an injected
+# instruction would have to make the model build a new URL. So the outbound
+# confirmation is skipped for it.
 URL_TOOLS = {("web", "fetch_url")}
 
 
-def user_gave_url(url, user_texts: list[str]) -> bool:
-    """*url* appears verbatim (ignoring %-encoding) in something the user typed."""
+def quoted_url(url, texts: list[str]) -> bool:
+    """*url* appears verbatim (ignoring %-encoding) in one of *texts*."""
     if not isinstance(url, str):
         return False
     url = url.strip()
@@ -65,7 +66,7 @@ def user_gave_url(url, user_texts: list[str]) -> bool:
     candidates = {unquote(url)}
     if url.endswith("/") and url.count("/") == 3:          # "https://a.com/" for "https://a.com"
         candidates.add(unquote(url[:-1]))
-    texts = [unquote(t) for t in user_texts if t]
+    texts = [unquote(t) for t in texts if t]
     return any(c in t for c in candidates for t in texts)
 
 
@@ -86,26 +87,37 @@ class AgentTurn:
         self.clean = clean
         self.confirm = confirm
         self.round_text: list[str] = []     # visible text of the round in progress
-        # Private data (files, mail, …) already in the conversation? Then tools
-        # that reach the internet need the user's OK (see ToolManager).
-        # *private_context*: the prompt already carries private text that isn't a
-        # tool result, e.g. recalled memories of past conversations.
-        self.private_data_seen = private_context or any(
-            (info := tools.get(c.get("function", {}).get("name", ""))) is not None and info.private_data
-            for m in messages if m.get("role") == "assistant"
-            for c in m.get("tool_calls") or []
-        )
+        # What the conversation already holds decides when going online needs
+        # the user's OK (see ToolManager.confirmation_reason):
+        #   private_data_seen — the user's files, mail, … (or *private_context*:
+        #                       private text in the prompt itself, e.g. memories)
+        #   untrusted_seen    — text written by others (web pages, mail, files)
+        names = {}                          # tool_call_id → tool name, from history
+        for m in messages:
+            if m.get("role") == "assistant":
+                for c in m.get("tool_calls") or []:
+                    names[c.get("id")] = c.get("function", {}).get("name", "")
+        earlier = [tools.get(n) for n in names.values()]
+        self.private_data_seen = private_context or any(i is not None and i.private_data for i in earlier)
+        self.untrusted_seen = any(i is not None and i.untrusted_output for i in earlier)
+        # Text a fetched URL may be quoted from: the user's words, public results.
+        self.quotable: list[str] = [m["content"] for m in messages
+                                    if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        for m in messages:
+            if m.get("role") == "tool" and isinstance(m.get("content"), str):
+                info = tools.get(names.get(m.get("tool_call_id"), ""))
+                if info is not None and not info.private_data:
+                    self.quotable.append(m["content"])
         self.final_message: dict | None = None
         self.finished = False
 
-    def _user_supplied_url(self, info, call) -> bool:
+    def _quoted_url(self, info, call) -> bool:
         if (info.server, info.name) not in URL_TOOLS:
             return False
         args = _display_args(call.arguments)
         if not isinstance(args, dict) or set(args) - {"url", "max_chars", "start"}:
             return False                    # anything else could carry data too
-        users = [m.get("content") or "" for m in self.messages if m.get("role") == "user"]
-        return user_gave_url(args.get("url"), [u for u in users if isinstance(u, str)])
+        return quoted_url(args.get("url"), self.quotable)
 
     def save_partial(self) -> None:
         """Store the visible text of an interrupted round (if any)."""
@@ -185,8 +197,8 @@ class AgentTurn:
 
     async def _run_call(self, call):
         info = self.tools.get(call.name)
-        reason = self.tools.confirmation_reason(call.name, self.private_data_seen)
-        if reason == "outbound" and info is not None and self._user_supplied_url(info, call):
+        reason = self.tools.confirmation_reason(call.name, self.private_data_seen, self.untrusted_seen)
+        if reason == "outbound" and info is not None and self._quoted_url(info, call):
             reason = None
         needs_confirm = reason is not None
         yield {"type": "tool_call", "call": {
@@ -221,8 +233,11 @@ class AgentTurn:
             outcome = await self.tools.call(call.name, call.arguments)
             ok, text, truncated = not outcome.is_error, outcome.text, outcome.truncated
 
-        if ok and info is not None and info.private_data:
-            self.private_data_seen = True
+        if ok and info is not None:
+            self.private_data_seen |= info.private_data
+            self.untrusted_seen |= info.untrusted_output
+            if not info.private_data:
+                self.quotable.append(text)
         content = text if ok else f"[錯誤] {text}"
         self.store.add_message(self.cid, "tool", content,
                                meta={"tool_call_id": call.id, "name": call.name, "ok": ok})

@@ -158,10 +158,8 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
         system_prompt = get_dynamic_system_prompt(state)
     else:
         system_prompt = get_assistant_system_prompt(tools_enabled=use_agent)
-    # The agent recalls memories itself through the memory tool, only when it
-    # needs them; pasting them into every turn would make every conversation
-    # count as holding private data. Plain chat (no tools) still gets them.
-    memory_text = "" if use_agent else await asyncio.to_thread(_memory_context, memory, history)
+    # Related memories go into every turn (the memory tool can dig deeper).
+    memory_text = await asyncio.to_thread(_memory_context, memory, history)
     if memory_text:
         system_prompt += f"\n\n【相關記憶】\n{memory_text}"
     messages = [{"role": "system", "content": system_prompt}]
@@ -169,7 +167,9 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
 
     if use_agent:
         turn = AgentTurn(llm=llm, tools=tools, store=store, conversation_id=conversation_id,
-                         messages=messages, clean=_clean, confirm=confirm)
+                         messages=messages, clean=_clean, confirm=confirm,
+                         # Memories are private (but not written by strangers).
+                         private_context=bool(memory_text))
         try:
             async for event in turn.events():
                 yield event

@@ -116,14 +116,21 @@ class MemoryService:
             timestamp = datetime.now().strftime("%H:%M")
             file_path = memory_dir / f"{today}.md"
 
-            entry = (
-                f"\n## {timestamp} — {emotion}\n"
-                f"**你說：** {user_msg}\n"
-                f"**芙寧娜：** {reply}\n"
-                f"*[trust: {state.trust_level} | "
-                f"stress: {state.stress_level} | "
-                f"energy: {state.energy_level}]*\n"
-            )
+            if runtime_config.get("roleplay_enabled"):
+                entry = (
+                    f"\n## {timestamp} — {emotion}\n"
+                    f"**你說：** {user_msg}\n"
+                    f"**芙寧娜：** {reply}\n"
+                    f"*[trust: {state.trust_level} | "
+                    f"stress: {state.stress_level} | "
+                    f"energy: {state.energy_level}]*\n"
+                )
+            else:
+                entry = (
+                    f"\n## {timestamp}\n"
+                    f"**使用者：** {user_msg}\n"
+                    f"**助理：** {reply}\n"
+                )
 
             with open(file_path, "a", encoding="utf-8") as f:
                 f.write(entry)

@@ -54,7 +54,8 @@ class AgentTurn:
     def __init__(self, *, llm, tools: ToolManager, store: ConversationStore,
                  conversation_id: str, messages: list[dict],
                  clean: Callable[[str], str] = lambda s: s,
-                 confirm: ConfirmationBroker | None = None) -> None:
+                 confirm: ConfirmationBroker | None = None,
+                 private_context: bool = False) -> None:
         self.llm = llm
         self.tools = tools
         self.store = store
@@ -65,7 +66,9 @@ class AgentTurn:
         self.round_text: list[str] = []     # visible text of the round in progress
         # Private data (files, mail, …) already in the conversation? Then tools
         # that reach the internet need the user's OK (see ToolManager).
-        self.private_data_seen = any(
+        # *private_context*: the prompt already carries private text that isn't a
+        # tool result, e.g. recalled memories of past conversations.
+        self.private_data_seen = private_context or any(
             (info := tools.get(c.get("function", {}).get("name", ""))) is not None and info.private_data
             for m in messages if m.get("role") == "assistant"
             for c in m.get("tool_calls") or []

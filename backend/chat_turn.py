@@ -166,7 +166,9 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
 
     if use_agent:
         turn = AgentTurn(llm=llm, tools=tools, store=store, conversation_id=conversation_id,
-                         messages=messages, clean=_clean, confirm=confirm)
+                         messages=messages, clean=_clean, confirm=confirm,
+                         # Recalled memories can hold anything said or read before.
+                         private_context=bool(memory_text))
         try:
             async for event in turn.events():
                 yield event

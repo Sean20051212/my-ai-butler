@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  answerConfirmation,
   createConversation,
   getMessages,
   sendMessage,
+  type ChatEvent,
   type Conversation,
   type Message,
 } from '../api';
+import AssistantBlock, { type Part } from './AssistantBlock';
 import Composer from './Composer';
-import Markdown from './Markdown';
 
 interface Props {
   conversationId: string | null;
@@ -18,31 +20,122 @@ interface Props {
   onActivity: () => void;
 }
 
-// Tool traffic (tool results, assistant turns that only requested tools) is not
-// shown as chat bubbles; the step view for it comes with the agent loop UI.
-const isVisible = (m: Message) =>
-  (m.role === 'user' || m.role === 'assistant') && m.content.trim() !== '';
+type Block =
+  | { kind: 'user'; key: string; text: string }
+  | { kind: 'assistant'; key: string; parts: Part[] };
 
 interface Draft {
-  text: string;
+  parts: Part[];
   error: string;
+}
+
+const RESULT_PREVIEW = 600;
+
+/** Stored messages → display blocks: everything the assistant did between two
+ *  user messages (text, tool requests, tool results) becomes one block. */
+function buildBlocks(messages: Message[]): Block[] {
+  const blocks: Block[] = [];
+  const toolParts = new Map<string, Extract<Part, { kind: 'tool' }>>();
+  for (const m of messages) {
+    if (m.role === 'user') {
+      blocks.push({ kind: 'user', key: `m${m.id}`, text: m.content });
+      continue;
+    }
+    if (m.role !== 'assistant' && m.role !== 'tool') continue;
+    let block = blocks[blocks.length - 1];
+    if (!block || block.kind !== 'assistant') {
+      block = { kind: 'assistant', key: `m${m.id}`, parts: [] };
+      blocks.push(block);
+    }
+    const meta = (m.meta ?? {}) as Record<string, unknown>;
+    if (m.role === 'assistant') {
+      if (m.content.trim()) block.parts.push({ kind: 'text', text: m.content });
+      const calls = (meta.tool_calls ?? []) as { id: string; function: { name: string; arguments: string } }[];
+      for (const c of calls) {
+        let args: unknown = c.function.arguments;
+        try { args = JSON.parse(c.function.arguments || '{}'); } catch { /* keep raw */ }
+        const [server, ...rest] = c.function.name.split('__');
+        const part: Extract<Part, { kind: 'tool' }> = {
+          kind: 'tool', id: c.id, name: c.function.name, server: rest.length ? server : null,
+          tool: rest.join('__') || c.function.name, args,
+        };
+        toolParts.set(c.id, part);
+        block.parts.push(part);
+      }
+    } else {
+      const part = toolParts.get(String(meta.tool_call_id ?? ''));
+      if (part) {
+        const ok = meta.ok !== false && !m.content.startsWith('[錯誤]');
+        const text = m.content.replace(/^\[錯誤\] /, '');
+        part.result = { ok, summary: text.length > RESULT_PREVIEW ? text.slice(0, RESULT_PREVIEW) + '…' : text };
+      }
+    }
+  }
+  return blocks.filter((b) => b.kind === 'user' || b.parts.length > 0);
+}
+
+/** Apply one streamed event to the live draft. */
+function applyEvent(parts: Part[], event: ChatEvent): Part[] {
+  const next = parts.slice();
+  const last = next[next.length - 1];
+  switch (event.type) {
+    case 'token':
+      if (last?.kind === 'text') next[next.length - 1] = { ...last, text: last.text + event.text };
+      else next.push({ kind: 'text', text: event.text });
+      return next;
+    case 'thinking':
+      if (last?.kind === 'thinking') next[next.length - 1] = { ...last, text: last.text + event.text };
+      else next.push({ kind: 'thinking', text: event.text });
+      return next;
+    case 'tool_call':
+      next.push({
+        kind: 'tool', id: event.call.id, name: event.call.name, server: event.call.server,
+        tool: event.call.tool, args: event.call.arguments,
+      });
+      return next;
+    case 'confirm_request':
+      return next.map((p) => (p.kind === 'tool' && p.id === event.id
+        ? { ...p, confirm: { reason: event.reason, description: event.description, state: 'pending' } }
+        : p));
+    case 'tool_result':
+      return next.map((p) => {
+        if (p.kind !== 'tool' || p.id !== event.id) return p;
+        // An unanswered card whose tool finished (timeout / stopped) is no longer actionable.
+        const confirm = p.confirm && p.confirm.state === 'pending' ? { ...p.confirm, state: 'expired' as const } : p.confirm;
+        return { ...p, confirm, result: { ok: event.ok, summary: event.summary } };
+      });
+    default:
+      return parts;
+  }
 }
 
 export default function ChatView({ conversationId, onCreated, onActivity }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const createdHereRef = useRef<string | null>(null);
+  const activeIdRef = useRef<string | null>(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   // Bumped whenever another conversation is shown, so a reply still finishing
   // for the previous one can't write into the new view.
   const viewRef = useRef(0);
 
+  const reload = useCallback(async (id: string, view: number) => {
+    try {
+      const msgs = await getMessages(id);
+      if (viewRef.current === view) setMessages(msgs);
+    } catch (err) {
+      if (viewRef.current === view) setLoadError(err instanceof ApiError ? err.message : String(err));
+    }
+  }, []);
+
   // Load the thread when switching conversations (and stop any reply in flight).
   useEffect(() => {
+    activeIdRef.current = conversationId;
     if (conversationId && conversationId === createdHereRef.current) {
       // We just created this conversation while sending; the stream owns the state.
       createdHereRef.current = null;
@@ -51,18 +144,13 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
     viewRef.current += 1;
     abortRef.current?.abort();
     setDraft(null);
+    setPendingUser(null);
     setBusy(false);
     setLoadError('');
     setMessages([]);
     stickToBottom.current = true;
-    if (!conversationId) return;
-
-    let cancelled = false;
-    getMessages(conversationId)
-      .then((msgs) => { if (!cancelled) setMessages(msgs); })
-      .catch((err) => { if (!cancelled) setLoadError(err instanceof ApiError ? err.message : String(err)); });
-    return () => { cancelled = true; };
-  }, [conversationId]);
+    if (conversationId) reload(conversationId, viewRef.current);
+  }, [conversationId, reload]);
 
   // Stop streaming when the view goes away.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -71,7 +159,7 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, draft]);
+  }, [messages, draft, pendingUser]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -87,69 +175,63 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
     const view = viewRef.current;
     const live = () => viewRef.current === view;
 
-    const tempId = -Date.now();
-    setMessages((m) => [...m, {
-      id: tempId, conversation_id: conversationId ?? '', role: 'user', content: text,
-      created_at: new Date().toISOString(),
-    }]);
-    setDraft({ text: '', error: '' });
-
-    let reply = '';
-    let finished = false;
+    setPendingUser(text);
+    setDraft({ parts: [], error: '' });
+    let id = conversationId;
+    let failed = '';
     try {
-      let id = conversationId;
       if (!id) {
         const conv = await createConversation();
         id = conv.id;
         createdHereRef.current = conv.id;
+        activeIdRef.current = conv.id;
         onCreated(conv);
       }
       await sendMessage(id, text, (event) => {
         if (!live()) return;
-        switch (event.type) {
-          case 'user_message':
-            setMessages((m) => m.map((x) => (x.id === tempId ? event.message : x)));
-            break;
-          case 'token':
-            reply += event.text;
-            setDraft({ text: reply, error: '' });
-            break;
-          case 'done':
-            finished = true;
-            setMessages((m) => [...m, event.message]);
-            setDraft(null);
-            break;
-          case 'error':
-            finished = true;
-            setDraft({ text: reply, error: event.error });
-            break;
-          default:
-            break; // emotion: used by the character window, not the chat view
+        if (event.type === 'error') failed = event.error;
+        else if (event.type !== 'user_message' && event.type !== 'done' && event.type !== 'emotion') {
+          setDraft((d) => ({ parts: applyEvent(d?.parts ?? [], event), error: '' }));
         }
       }, controller.signal);
     } catch (err) {
-      finished = true;
-      if (live()) setDraft({ text: reply, error: err instanceof ApiError ? err.message : String(err) });
+      failed = err instanceof ApiError ? err.message : String(err);
     } finally {
-      if (!finished && live()) {
-        // Stopped by the user: the backend kept the partial reply; show it as a message.
-        setDraft(null);
-        if (reply.trim()) {
-          setMessages((m) => [...m, {
-            id: -Date.now() - 1, conversation_id: conversationId ?? '', role: 'assistant',
-            content: reply, created_at: new Date().toISOString(),
-          }]);
-        }
-      }
       if (abortRef.current === controller) abortRef.current = null;
-      if (live()) setBusy(false);
+      if (live()) {
+        // The server stored everything that happened (also on stop or error):
+        // show that canonical version; keep the live draft only to show an error.
+        if (id) await reload(id, view);
+        setPendingUser(null);
+        setDraft(failed ? { parts: [], error: failed } : null);
+        setBusy(false);
+      }
       onActivity();
     }
-  }, [conversationId, onCreated, onActivity]);
+  }, [conversationId, onCreated, onActivity, reload]);
 
   const stop = () => abortRef.current?.abort();
 
-  const empty = messages.length === 0 && !draft;
+  const onConfirm = async (callId: string, approve: boolean) => {
+    const cid = activeIdRef.current;
+    if (!cid) return;
+    const mark = (state: 'sending' | 'approved' | 'denied' | 'expired') =>
+      setDraft((d) => d && ({
+        ...d,
+        parts: d.parts.map((p) => (p.kind === 'tool' && p.id === callId && p.confirm
+          ? { ...p, confirm: { ...p.confirm, state } } : p)),
+      }));
+    mark('sending');
+    try {
+      await answerConfirmation(cid, callId, approve);
+      mark(approve ? 'approved' : 'denied');
+    } catch {
+      mark('expired');
+    }
+  };
+
+  const blocks = buildBlocks(messages);
+  const empty = blocks.length === 0 && !draft && !pendingUser;
 
   return (
     <>
@@ -158,26 +240,18 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
         {empty ? (
           <div className="welcome">
             <h1>有什麼可以幫你的？</h1>
-            <p>問問題、整理想法、寫東西都可以。之後也能幫你查信、排行程、操作電腦。</p>
+            <p>問問題、查資料、整理檔案都可以。需要即時資訊時，助理會自己去查；要改動東西前會先問你。</p>
           </div>
         ) : (
           <div className="messages-inner">
-            {messages.filter(isVisible).map((m) => (
-              <div key={m.id} className={`msg ${m.role}`}>
-                <div className="bubble">
-                  {m.role === 'assistant' ? <Markdown text={m.content} /> : m.content}
-                </div>
-              </div>
-            ))}
+            {blocks.map((b) => (b.kind === 'user'
+              ? <div key={b.key} className="msg user"><div className="bubble">{b.text}</div></div>
+              : <AssistantBlock key={b.key} parts={b.parts} />))}
+            {pendingUser !== null && (
+              <div className="msg user"><div className="bubble">{pendingUser}</div></div>
+            )}
             {draft && (
-              <div className="msg assistant">
-                <div className="bubble">
-                  {draft.text
-                    ? <div className={draft.error ? '' : 'cursor'}><Markdown text={draft.text} /></div>
-                    : !draft.error && <span className="thinking cursor">思考中</span>}
-                  {draft.error && <div className="msg-error">⚠ {draft.error}</div>}
-                </div>
-              </div>
+              <AssistantBlock parts={draft.parts} streaming={busy} error={draft.error} onConfirm={onConfirm} />
             )}
           </div>
         )}

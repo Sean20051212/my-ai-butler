@@ -11,6 +11,7 @@ interface Window {
   /** Provided by preload.js inside Electron; absent in a plain browser. */
   butler?: {
     getToken: () => Promise<string>;
+    pickFolder: () => Promise<string | null>;
     openPet: () => Promise<boolean>;
     closePet: () => Promise<boolean>;
     isPetOpen: () => Promise<boolean>;

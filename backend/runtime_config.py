@@ -7,8 +7,10 @@ override layer on top of .env; API keys live here (local, gitignored).
 
 import json
 import threading
+from pathlib import Path
 from urllib.parse import urlparse
 
+from backend import config
 from backend.config import (
     CHAT_MODEL,
     CLOUD_API_KEY,
@@ -19,7 +21,7 @@ from backend.config import (
     PROJECT_DIR,
 )
 
-_PATH = PROJECT_DIR / "data" / "settings.json"
+_PATH = config.SETTINGS_PATH
 _lock = threading.Lock()
 
 _DEFAULTS = {
@@ -91,9 +93,40 @@ def active_cloud_provider() -> dict | None:
     return provs[0] if provs else None
 
 
+MAX_ALLOWED_FOLDERS = 20
+
+
+def clean_folders(folders) -> list[str]:
+    """Validate folders the file tools may use: existing absolute directories,
+    resolved (no '..' or links left), duplicates and nested repeats removed."""
+    if not isinstance(folders, list):
+        raise ValueError("allowed_folders 必須是資料夾路徑的清單")
+    out: list[str] = []
+    for raw in folders:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("資料夾路徑不能是空的")
+        p = Path(raw.strip()).expanduser()
+        if not p.is_absolute():
+            raise ValueError(f"必須是完整路徑：{raw}")
+        try:
+            p = p.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise ValueError(f"找不到這個資料夾：{raw}")
+        if not p.is_dir():
+            raise ValueError(f"這不是資料夾：{raw}")
+        if p.parent == p:
+            raise ValueError(f"不能授權整個磁碟：{raw}")
+        if str(p) not in out:
+            out.append(str(p))
+    if len(out) > MAX_ALLOWED_FOLDERS:
+        raise ValueError(f"最多只能授權 {MAX_ALLOWED_FOLDERS} 個資料夾")
+    return out
+
+
 def public_settings() -> dict:
     """Settings safe to send to the frontend — API keys masked out."""
     s = dict(_settings)
+    s["web_search_configured"] = bool(config.BRAVE_API_KEY)
     s["cloud_providers"] = [
         {"name": p["name"], "base_url": p["base_url"], "model": p["model"],
          "has_key": bool(p.get("api_key"))}
@@ -107,7 +140,9 @@ def public_settings() -> dict:
 def update(patch: dict) -> dict:
     """Apply and persist a partial update of the top-level scalar keys."""
     allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled",
-               "proactive_enabled", "roleplay_enabled")
+               "proactive_enabled", "roleplay_enabled", "allowed_folders")
+    if patch.get("allowed_folders") is not None:
+        patch = {**patch, "allowed_folders": clean_folders(patch["allowed_folders"])}
     with _lock:
         for k, v in patch.items():
             if k in allowed and v is not None:

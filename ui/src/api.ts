@@ -35,6 +35,23 @@ export interface Settings {
   memory_enabled: boolean;
   proactive_enabled: boolean;
   roleplay_enabled: boolean;
+  allowed_folders: string[];
+  web_search_configured: boolean;
+}
+
+export interface ToolCallInfo {
+  id: string;
+  name: string;
+  server: string | null;
+  tool: string;
+  arguments: unknown;
+  needs_confirmation: boolean;
+  confirm_reason: 'changes' | 'outbound' | null;
+}
+
+export interface ToolsStatus {
+  servers: Record<string, string>;
+  tools: { name: string; server: string; tool: string; description: string; read_only: boolean }[];
 }
 
 /** Events streamed by POST /conversations/{id}/messages (see backend/chat_turn.py). */
@@ -42,6 +59,11 @@ export type ChatEvent =
   | { type: 'user_message'; message: Message }
   | { type: 'emotion'; emotion: string }
   | { type: 'token'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_call'; call: ToolCallInfo }
+  | { type: 'confirm_request'; id: string; name: string; server: string; tool: string;
+      description: string; reason: 'changes' | 'outbound'; arguments: unknown }
+  | { type: 'tool_result'; id: string; ok: boolean; summary: string; truncated: boolean }
   | { type: 'done'; message: Message }
   | { type: 'error'; error: string };
 
@@ -169,7 +191,7 @@ export async function sendMessage(
 
 export const getSettings = () => request<Settings>('/settings');
 
-export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers'>>) =>
+export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers' | 'web_search_configured'>>) =>
   request<Settings>('/settings', { method: 'POST', body: JSON.stringify(patch) });
 
 export const addCloudProvider = (p: { name: string; base_url: string; model: string; api_key: string }) =>
@@ -177,3 +199,14 @@ export const addCloudProvider = (p: { name: string; base_url: string; model: str
 
 export const deleteCloudProvider = (name: string) =>
   request<Settings>(`/cloud-providers/${encodeURIComponent(name)}`, { method: 'DELETE' });
+
+
+// ── agent tools ─────────────────────────────────────────────────────
+
+export const getTools = () => request<ToolsStatus>('/tools');
+
+/** Answer a pending "may I run this tool?" question. */
+export const answerConfirmation = (conversationId: string, id: string, approve: boolean) =>
+  request<{ ok: boolean }>(`/conversations/${conversationId}/confirm`, {
+    method: 'POST', body: JSON.stringify({ id, approve }),
+  });

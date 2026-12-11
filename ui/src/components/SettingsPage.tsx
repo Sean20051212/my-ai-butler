@@ -3,9 +3,13 @@ import {
   ApiError,
   addCloudProvider,
   deleteCloudProvider,
+  getTools,
   updateSettings,
   type Settings,
+  type ToolsStatus,
 } from '../api';
+
+const SERVER_NAMES: Record<string, string> = { files: '檔案', web: '網頁與搜尋', clock: '時間' };
 
 interface Props {
   settings: Settings | null;
@@ -21,8 +25,11 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
   const [localModel, setLocalModel] = useState(settings?.chat_model ?? '');
   const [form, setForm] = useState({ name: '', base_url: '', model: '', api_key: '' });
   const [showForm, setShowForm] = useState(false);
+  const [tools, setTools] = useState<ToolsStatus | null>(null);
+  const [folderInput, setFolderInput] = useState('');
 
   useEffect(() => { setLocalModel(settings?.chat_model ?? ''); }, [settings?.chat_model]);
+  useEffect(() => { getTools().then(setTools).catch(() => setTools(null)); }, []);
 
   if (!settings) {
     return <div className="settings"><div className="settings-inner"><h2>設定</h2><p className="note">正在載入設定…</p></div></div>;
@@ -63,6 +70,21 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
     }, `已新增並切換到「${f.name}」`);
     setForm({ name: '', base_url: '', model: '', api_key: '' });
     setShowForm(false);
+  };
+
+  const folders = settings.allowed_folders ?? [];
+  const saveFolders = (next: string[], okText: string) =>
+    run(() => updateSettings({ allowed_folders: next }), okText);
+  const addFolder = async () => {
+    let path = folderInput.trim();
+    if (inElectron) {
+      const picked = await window.butler!.pickFolder().catch(() => null);
+      if (!picked) return;
+      path = picked;
+    }
+    if (!path) return;
+    await saveFolders([...folders, path], `已授權：${path}`);
+    setFolderInput('');
   };
 
   return (
@@ -140,6 +162,61 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
           ) : (
             <div className="btn-row"><button className="btn-secondary" onClick={() => setShowForm(true)}>＋ 新增外部模型</button></div>
           )}
+        </section>
+
+        <section className="card">
+          <h3>連接的應用程式</h3>
+          <p className="desc">助理可以使用的工具。會改變內容的動作（例如寫入檔案）一定會先問你；讀過你的檔案之後要連網，也會先問你。</p>
+
+          <h3 style={{ marginTop: 12 }}>檔案存取</h3>
+          <p className="desc">助理只能讀寫你授權的資料夾（含子資料夾）。不授權就完全不能碰你的檔案。</p>
+          <ul className="folder-list">
+            {folders.length === 0 && <li><span className="note">還沒有授權任何資料夾。</span></li>}
+            {folders.map((f) => (
+              <li key={f}>
+                <code>{f}</code>
+                <button className="btn-secondary btn-danger"
+                  onClick={() => saveFolders(folders.filter((x) => x !== f), `已移除：${f}`)}>移除</button>
+              </li>
+            ))}
+          </ul>
+          <div className="btn-row">
+            {!inElectron && (
+              <input type="text" placeholder="資料夾完整路徑" value={folderInput}
+                onChange={(e) => setFolderInput(e.target.value)} style={{ flex: 1 }} />
+            )}
+            <button className="btn-secondary" onClick={addFolder}>＋ 加入資料夾</button>
+          </div>
+
+          <h3 style={{ marginTop: 12 }}>網路搜尋</h3>
+          <div className="row">
+            <span>
+              <span className={`status-dot ${settings.web_search_configured ? 'ok' : 'off'}`} />
+              Brave Search {settings.web_search_configured ? '已設定' : '未設定'}
+            </span>
+          </div>
+          {!settings.web_search_configured && (
+            <p className="desc">到 Brave Search API 申請 key，填進專案的 .env（BRAVE_API_KEY=…）後重新啟動後端。沒有設定時，助理仍可讀取你給的網址。</p>
+          )}
+
+          <h3 style={{ marginTop: 12 }}>工具服務</h3>
+          {tools ? (
+            <ul className="provider-list">
+              {Object.entries(tools.servers).map(([name, status]) => {
+                const count = tools.tools.filter((t) => t.server === name).length;
+                return (
+                  <li key={name}>
+                    <span>
+                      <span className={`status-dot ${status === 'ok' ? 'ok' : 'fail'}`} />
+                      {SERVER_NAMES[name] ?? name}
+                      <small>{status === 'ok' ? ` · ${count} 個工具` : ` · ${status}`}</small>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="note">讀取不到工具狀態。</p>}
+          <p className="desc">要加入其他 MCP 服務（例如 GitHub、Notion），編輯 data/mcp_servers.json（格式與 Claude Desktop 相同），再重新啟動後端。Gmail、Google 日曆之後會在這裡直接連接。</p>
         </section>
 
         <section className="card">

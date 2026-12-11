@@ -326,3 +326,105 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   .sidebar { width: 200px; }
   .model-select { max-width: 150px; }
 }
+
+/* ── agent steps ────────────────────────────────────────────────── */
+
+:root { --ok: #3fb950; --warn: #d29922; }
+@media (prefers-color-scheme: light) { :root { --ok: #1a7f37; --warn: #9a6700; } }
+
+.tool-step-wrap { margin: 6px 0; }
+
+.tool-step {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.tool-step summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+}
+
+.tool-step summary::-webkit-details-marker { display: none; }
+.tool-step summary::after { content: "▸"; margin-left: auto; }
+.tool-step[open] summary::after { content: "▾"; }
+
+.tool-status { width: 16px; text-align: center; font-weight: 700; }
+.tool-step.ok .tool-status { color: var(--ok); }
+.tool-step.fail .tool-status { color: var(--danger); }
+.tool-step.running .tool-status { color: var(--warn); }
+.tool-name { color: var(--text); font-weight: 600; flex-shrink: 0; }
+.tool-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
+
+.tool-body { padding: 0 10px 8px; }
+.tool-label { color: var(--muted); font-size: 12px; margin: 6px 0 2px; }
+.tool-body pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+}
+
+.thinking-block { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
+.thinking-block summary { cursor: pointer; }
+.thinking-text {
+  white-space: pre-wrap;
+  border-left: 2px solid var(--border);
+  padding: 4px 10px;
+  margin-top: 4px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.confirm-card {
+  margin-top: 6px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+}
+
+.confirm-card.outbound { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--panel)); }
+.confirm-title { font-weight: 700; margin-bottom: 4px; }
+.confirm-reason { margin: 0 0 8px; font-size: 14px; }
+.confirm-field { display: flex; gap: 8px; align-items: baseline; font-size: 13px; margin-bottom: 4px; }
+.confirm-field span { color: var(--muted); flex-shrink: 0; }
+.confirm-field code { word-break: break-all; }
+.confirm-warn { color: var(--danger); font-size: 13px; margin-bottom: 4px; }
+.confirm-preview {
+  margin: 0 0 10px;
+  max-height: 200px;
+  overflow: auto;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+}
+.confirm-done { font-size: 13px; font-weight: 600; }
+.confirm-done.approved { color: var(--ok); }
+.confirm-done.denied, .confirm-done.expired { color: var(--muted); }
+
+/* ── connected apps ─────────────────────────────────────────────── */
+
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.status-dot.ok { background: var(--ok); }
+.status-dot.fail { background: var(--danger); }
+.status-dot.off { background: var(--muted); }
+.folder-list { list-style: none; margin: 6px 0; padding: 0; }
+.folder-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.folder-list li code { flex: 1; word-break: break-all; font-size: 13px; }

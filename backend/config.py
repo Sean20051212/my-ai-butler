@@ -23,6 +23,9 @@ OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
 
 # --- Agent tools ---
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
+# Runtime settings written by the settings UI (API keys of external models live here).
+SETTINGS_PATH = Path(os.getenv("SETTINGS_PATH", str(PROJECT_DIR / "data" / "settings.json")))
+
 # Local access token shared with the Electron app (see backend/auth.py).
 AUTH_TOKEN_PATH = Path(os.getenv("AUTH_TOKEN_PATH", str(PROJECT_DIR / "data" / "auth_token")))
 

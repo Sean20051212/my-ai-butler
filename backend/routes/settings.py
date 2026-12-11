@@ -9,7 +9,7 @@ POST   /cloud-providers       → add (or replace) an external model + key, sele
 DELETE /cloud-providers/{name}→ remove one
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend import runtime_config
@@ -25,6 +25,7 @@ class SettingsPatch(BaseModel):
     memory_enabled: bool | None = None
     proactive_enabled: bool | None = None  # she may start a topic when idle
     roleplay_enabled: bool | None = None   # chat UI uses the role card instead of the assistant prompt
+    allowed_folders: list[str] | None = None  # folders the file tools may access
 
 
 class CloudProviderIn(BaseModel):
@@ -42,7 +43,10 @@ async def get_settings():
 @router.post("/settings")
 async def update_settings(patch: SettingsPatch):
     changes = patch.model_dump(exclude_none=True)
-    updated = runtime_config.update(changes)
+    try:
+        updated = runtime_config.update(changes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     if any(k in changes for k in ("llm_provider", "chat_model", "active_cloud")):
         updated["_active_provider"] = reload_llm()
     return updated

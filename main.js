@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -76,6 +76,13 @@ function createMainWindow() {
 }
 
 // IPC exposed to the chat app through preload.js (window.butler).
+ipcMain.handle('dialog:pick-folder', async () => {
+  const result = await dialog.showOpenDialog(mainWin || undefined, {
+    title: '選擇要授權給助理的資料夾',
+    properties: ['openDirectory'],
+  });
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+});
 ipcMain.handle('pet:open', () => { openPetWindow(); return true; });
 ipcMain.handle('pet:close', () => { if (petWin && !petWin.isDestroyed()) petWin.close(); return false; });
 ipcMain.handle('pet:is-open', () => !!(petWin && !petWin.isDestroyed()));

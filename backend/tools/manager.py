@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -77,6 +76,8 @@ class _Server:
     name: str
     client: Any
     tools: dict[str, ToolInfo] = field(default_factory=dict)
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
 
 
 def load_external_config(path: Path) -> dict[str, dict]:
@@ -122,15 +123,17 @@ class ToolManager:
                  external_config: Path | None = None) -> None:
         self._builtins = builtins or {}
         self._external_config = external_config
-        self._stack: AsyncExitStack | None = None
         self._servers: dict[str, _Server] = {}
         self._tools: dict[str, tuple[_Server, ToolInfo]] = {}
+        self._lock = asyncio.Lock()
         self.status: dict[str, str] = {}      # server name → "ok" or an error message
 
     # ── lifecycle ───────────────────────────────────────────────────
+    # Each server lives in its own task, which opens the MCP connection and
+    # later closes it: MCP clients must be closed by the task that opened them,
+    # and servers come and go while the app runs (e.g. connecting Google).
 
     async def start(self) -> None:
-        self._stack = AsyncExitStack()
         targets: dict[str, Any] = dict(self._builtins)
         if self._external_config is not None:
             for name, cfg in load_external_config(self._external_config).items():
@@ -143,58 +146,120 @@ class ToolManager:
                 except ValueError as exc:
                     self.status[name] = f"設定錯誤：{exc}"
         for name, target in targets.items():
-            await self._connect(name, target)
+            await self.connect(name, target)
 
-    async def _connect(self, name: str, target: Any) -> None:
-        stack = AsyncExitStack()
+    def connected(self, name: str) -> bool:
+        return name in self._servers
+
+    async def connect(self, name: str, target: Any) -> bool:
+        """Connect one server (replacing a server of the same name). Never raises."""
+        async with self._lock:
+            await self._drop(name)
+            return await self._connect(name, target)
+
+    async def disconnect(self, name: str) -> None:
+        async with self._lock:
+            await self._drop(name)
+            self.status.pop(name, None)
+
+    async def _connect(self, name: str, target: Any) -> bool:
+        loop = asyncio.get_running_loop()
+        ready: asyncio.Future = loop.create_future()
+        stop = asyncio.Event()
+
+        async def run() -> None:
+            server = None
+            try:
+                async with Client(target, read_timeout_seconds=CALL_TIMEOUT) as client:
+                    server = _Server(name, client, stop=stop)
+                    await self._list_tools(server)
+                    ready.set_result(server)
+                    await stop.wait()
+            except asyncio.CancelledError:
+                if not ready.done():
+                    ready.cancel()
+                raise
+            except BaseException as exc:        # noqa: BLE001 — isolate every server
+                if not ready.done():
+                    ready.set_exception(exc)
+                elif not stop.is_set():          # the connection died later
+                    print(f"MCP: server {name!r} disconnected: {exc}")
+                    self._forget(name, server)
+                    self.status[name] = f"連線中斷：{type(exc).__name__}: {exc}"
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    raise
+
+        task = asyncio.create_task(run(), name=f"mcp-{name}")
         try:
-            client = await asyncio.wait_for(
-                stack.enter_async_context(Client(target, read_timeout_seconds=CALL_TIMEOUT)),
-                CONNECT_TIMEOUT)
-            server = _Server(name, client)
-            cursor = None
-            while True:
-                listing = await asyncio.wait_for(client.list_tools(cursor=cursor), CONNECT_TIMEOUT)
-                for t in listing.tools:
-                    ann = t.annotations
-                    info = ToolInfo(
-                        qualified=qualify(name, t.name), server=name, name=t.name,
-                        description=t.description or t.title or t.name,
-                        input_schema=dict(t.input_schema or {}),
-                        read_only=bool(ann and ann.read_only_hint),
-                        # Per MCP, destructive defaults to true unless read-only.
-                        destructive=bool(ann is None or ann.destructive_hint is not False)
-                        and not bool(ann and ann.read_only_hint),
-                        open_world=bool(ann is None or ann.open_world_hint is not False),
-                        private_data=name not in PUBLIC_DATA_SERVERS,
-                    )
-                    server.tools[info.qualified] = info
-                cursor = getattr(listing, "next_cursor", None)
-                if not cursor:
-                    break
-        except BaseException as exc:            # noqa: BLE001 — isolate every server
-            await stack.aclose()
+            server = await asyncio.wait_for(asyncio.shield(ready), CONNECT_TIMEOUT)
+        except BaseException as exc:            # noqa: BLE001
+            task.cancel()
+            try:
+                await task
+            except BaseException:               # noqa: BLE001 — already reported below
+                pass
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            self.status[name] = f"無法連線：{type(exc).__name__}: {exc}"
-            print(f"MCP: server {name!r} failed: {exc}")
-            return
-        await self._stack.enter_async_context(stack)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            err = exc
+            if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+                err = exc.exceptions[0]
+            if isinstance(exc, asyncio.TimeoutError):
+                err = TimeoutError(f"{CONNECT_TIMEOUT:.0f} 秒內沒有回應")
+            self.status[name] = f"無法連線：{type(err).__name__}: {err}"
+            print(f"MCP: server {name!r} failed: {err}")
+            return False
+        server.task = task
         self._servers[name] = server
         for q, info in server.tools.items():
             self._tools[q] = (server, info)
         self.status[name] = "ok"
         print(f"MCP: {name} ready with {len(server.tools)} tools")
+        return True
+
+    async def _list_tools(self, server: _Server) -> None:
+        name, cursor = server.name, None
+        while True:
+            listing = await asyncio.wait_for(server.client.list_tools(cursor=cursor), CONNECT_TIMEOUT)
+            for t in listing.tools:
+                ann = t.annotations
+                info = ToolInfo(
+                    qualified=qualify(name, t.name), server=name, name=t.name,
+                    description=t.description or t.title or t.name,
+                    input_schema=dict(t.input_schema or {}),
+                    read_only=bool(ann and ann.read_only_hint),
+                    # Per MCP, destructive defaults to true unless read-only.
+                    destructive=bool(ann is None or ann.destructive_hint is not False)
+                    and not bool(ann and ann.read_only_hint),
+                    open_world=bool(ann is None or ann.open_world_hint is not False),
+                    private_data=name not in PUBLIC_DATA_SERVERS,
+                )
+                server.tools[info.qualified] = info
+            cursor = getattr(listing, "next_cursor", None)
+            if not cursor:
+                break
+
+    def _forget(self, name: str, server: _Server | None) -> None:
+        if server is not None and self._servers.get(name) is not server:
+            return
+        self._servers.pop(name, None)
+        for q in [q for q, (srv, _) in self._tools.items() if srv.name == name]:
+            del self._tools[q]
+
+    async def _drop(self, name: str) -> None:
+        server = self._servers.get(name)
+        if server is None:
+            return
+        self._forget(name, server)
+        await _stop(server)
 
     async def close(self) -> None:
-        if self._stack is not None:
-            try:
-                await self._stack.aclose()
-            except Exception as exc:  # pragma: no cover - best effort on shutdown
-                print(f"MCP: close error: {exc}")
-        self._stack = None
+        servers = list(self._servers.values())
         self._servers.clear()
         self._tools.clear()
+        for server in servers:
+            await _stop(server)
 
     # ── queries ─────────────────────────────────────────────────────
 
@@ -253,6 +318,19 @@ class ToolManager:
         if truncated:
             text = text[:MAX_OUTPUT_CHARS] + f"\n\n[結果太長，只保留前 {MAX_OUTPUT_CHARS} 字]"
         return ToolOutcome(text, is_error=bool(result.is_error), truncated=truncated)
+
+
+async def _stop(server: _Server, timeout: float = 10.0) -> None:
+    server.stop.set()
+    task = server.task
+    if task is None or task.done():
+        return
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout)
+    except asyncio.TimeoutError:
+        task.cancel()
+    except Exception as exc:  # pragma: no cover - best effort on shutdown
+        print(f"MCP: close error ({server.name}): {exc}")
 
 
 def builtin_servers() -> dict[str, Any]:

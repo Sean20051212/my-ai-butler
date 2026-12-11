@@ -11,7 +11,7 @@ import {
 } from '../api';
 
 const SERVER_NAMES: Record<string, string> = {
-  files: '檔案', web: '網頁與搜尋', clock: '時間', calendar: 'Google 日曆', gmail: 'Gmail',
+  files: '檔案', web: '網頁與搜尋', clock: '時間', calendar: 'Google 日曆', gmail: 'Gmail', memory: '記憶',
 };
 
 interface Props {

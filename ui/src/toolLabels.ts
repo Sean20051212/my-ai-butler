@@ -9,6 +9,7 @@ const LABELS: Record<string, string> = {
   web__fetch_url: '讀取網頁',
   web__web_search: '搜尋網路',
   clock__now: '查看時間',
+  memory__recall: '回想記憶',
   calendar__list_calendars: '查看日曆清單',
   calendar__list_events: '查看行程',
   calendar__search_events: '搜尋行程',

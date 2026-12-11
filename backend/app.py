@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
     app.state.character = CharacterState()
     app.state.memory    = MemoryService()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
-    app.state.tools = ToolManager(builtin_servers(), MCP_SERVERS_PATH)
+    app.state.tools = ToolManager(builtin_servers(app.state.memory), MCP_SERVERS_PATH)
     app.state.confirmations = ConfirmationBroker()
     await app.state.tools.start()
     app.state.google = GoogleConnector(app.state.tools)

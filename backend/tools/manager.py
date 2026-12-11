@@ -333,6 +333,11 @@ async def _stop(server: _Server, timeout: float = 10.0) -> None:
         print(f"MCP: close error ({server.name}): {exc}")
 
 
-def builtin_servers() -> dict[str, Any]:
+def builtin_servers(memory=None) -> dict[str, Any]:
+    """The servers shipped with the app; *memory* (MemoryService) adds recall."""
     from backend.tools.builtin import clock, files, web
-    return {"files": files.server, "web": web.server, "clock": clock.server}
+    servers = {"files": files.server, "web": web.server, "clock": clock.server}
+    if memory is not None:
+        from backend.tools.builtin import memory as memory_tool
+        servers["memory"] = memory_tool.make_server(memory)
+    return servers

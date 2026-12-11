@@ -31,7 +31,7 @@ interface Props {
 
 const REASON_TEXT: Record<ConfirmState['reason'], string> = {
   changes: '助理想執行會改變內容的動作，需要你同意。',
-  outbound: '這段對話裡有你的私人資料（例如檔案內容，或從過去對話想起的記憶），助理想連到外部網路，資料可能因此被送出。確定要繼續嗎？',
+  outbound: '這段對話裡有你的私人資料（例如檔案、信件、行程，或回想起的過去對話），助理想連到外部網路，資料可能因此被送出。確定要繼續嗎？',
 };
 
 function ConfirmCard({ part, onConfirm }: { part: Extract<Part, { kind: 'tool' }>; onConfirm?: Props['onConfirm'] }) {

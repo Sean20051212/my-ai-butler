@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from urllib.parse import unquote
 
 from backend.confirmations import ConfirmationBroker
 from backend.storage.conversations import ConversationStore
@@ -45,6 +46,27 @@ def _display_args(raw: str):
         return json.loads(raw) if raw.strip() else {}
     except ValueError:
         return raw
+
+
+# Tools whose only outbound payload is the URL they fetch. When that URL comes
+# word for word from the user's own messages, fetching it can't carry private
+# data out (an injected instruction would have to build a new URL), so the
+# outbound confirmation is skipped.
+URL_TOOLS = {("web", "fetch_url")}
+
+
+def user_gave_url(url, user_texts: list[str]) -> bool:
+    """*url* appears verbatim (ignoring %-encoding) in something the user typed."""
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not url.lower().startswith(("http://", "https://")) or len(url) < 10:
+        return False
+    candidates = {unquote(url)}
+    if url.endswith("/") and url.count("/") == 3:          # "https://a.com/" for "https://a.com"
+        candidates.add(unquote(url[:-1]))
+    texts = [unquote(t) for t in user_texts if t]
+    return any(c in t for c in candidates for t in texts)
 
 
 class AgentTurn:
@@ -75,6 +97,15 @@ class AgentTurn:
         )
         self.final_message: dict | None = None
         self.finished = False
+
+    def _user_supplied_url(self, info, call) -> bool:
+        if (info.server, info.name) not in URL_TOOLS:
+            return False
+        args = _display_args(call.arguments)
+        if not isinstance(args, dict) or set(args) - {"url", "max_chars", "start"}:
+            return False                    # anything else could carry data too
+        users = [m.get("content") or "" for m in self.messages if m.get("role") == "user"]
+        return user_gave_url(args.get("url"), [u for u in users if isinstance(u, str)])
 
     def save_partial(self) -> None:
         """Store the visible text of an interrupted round (if any)."""
@@ -155,6 +186,8 @@ class AgentTurn:
     async def _run_call(self, call):
         info = self.tools.get(call.name)
         reason = self.tools.confirmation_reason(call.name, self.private_data_seen)
+        if reason == "outbound" and info is not None and self._user_supplied_url(info, call):
+            reason = None
         needs_confirm = reason is not None
         yield {"type": "tool_call", "call": {
             "id": call.id, "name": call.name,

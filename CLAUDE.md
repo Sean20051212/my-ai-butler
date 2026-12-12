@@ -17,14 +17,18 @@
 
 ## 路線圖
 
-1. [x] **新聊天介面**（2026-12-11 完成，分支 `feat/app-shell`，待使用者在 Electron 實機驗收）
+1. [x] **新聊天介面**（2026-12-11 完成並驗收，已合併）
    - 後端：SQLite 對話儲存（`backend/storage/conversations.py`）、SSE 串流 API（`backend/chat_turn.py`、`backend/routes/conversations.py`）。
    - 前端：`ui/` 的 React 主視窗，包含對話列表、Markdown 串流、設定頁、角色扮演開關。
-2. [ ] **大腦**（分支 `feat/agent-loop`，計畫與實測見 `docs/plan-phase2-agent.md`）
+2. [x] **大腦**（2026-12-12 完成並驗收，已合併；計畫與實測見 `docs/plan-phase2-agent.md`）
    - [x] 思考循環（`backend/agent.py`）、MCP 工具管理（`backend/tools/`）、內建 files／web／clock、確認機制（`backend/confirmations.py`）、介面
    - [x] 安全修正：本機通行碼、私人資料外送確認等（`docs/SECURITY.md`，**新增工具／路由／視窗前必讀**）
-   - [ ] Google Calendar、Gmail（官方遠端 MCP server，需要使用者申請 OAuth 憑證）
+   - [x] Google Calendar、Gmail（`backend/tools/google.py`）：Google 官方遠端 MCP server 的 `v1self` 端點（不能寄信、刪行程），OAuth 桌面流程自己實作（PKCE + 本機回呼）。設定步驟 `docs/google-setup.md`；用戶端 ID／密碼在 `.env`，token 在 `data/google_token.json`
+   - [x] 連網確認改為「私人資料 + 別人寫的內容 + 助理自己組的內容」三者同時成立才確認；記憶每輪自動帶入，另有 `memory__recall` 工具
+   - 注意：撤銷 Google token 會撤銷同一帳號在同一用戶端上的**所有**授權，測試時不要隨手撤銷
 3. [ ] **記憶**：分層記憶，取代單純對聊天紀錄做 RAG。
+   - 常駐摘要（使用者資料、進行中的事，每輪帶入）、關聯資料（人／課程／專案／檔案／期限之間的關係）、事件紀錄（搜尋＋`recall`）。
+   - 目前的向量模型 `nomic-embed-text` 對中文分辨力很差（相關與不相關的距離都在 0.25–0.39），要換模型（引入前先問使用者）。舊記憶紀錄仍寫著「芙寧娜」，要一起整理。
 4. [ ] **角色系統**：上傳 Live2D、圖片、GIF，提供角色卡編輯器，預設角色改用可商用的素材。
 5. [ ] **產品化**：
    - 文件：README、CHANGELOG、LICENSE。

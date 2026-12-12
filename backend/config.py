@@ -83,6 +83,11 @@ AUDIO_CACHE_DIR = Path(os.getenv("AUDIO_CACHE_DIR", str(PROJECT_DIR / "cache" / 
 # --- Memory / Obsidian ---
 OBSIDIAN_VAULT_PATH = os.getenv("OBSIDIAN_VAULT_PATH", "")
 EMBED_MODEL         = os.getenv("EMBED_MODEL",         "nomic-embed-text")
+# Remote OpenAI-compatible embeddings API (e.g. bge-m3). When EMBED_API_BASE_URL
+# is set, memory text is sent there instead of the local Ollama EMBED_MODEL.
+EMBED_API_BASE_URL  = os.getenv("EMBED_API_BASE_URL", "").strip()
+EMBED_API_KEY       = os.getenv("EMBED_API_KEY", "").strip()
+EMBED_API_MODEL     = os.getenv("EMBED_API_MODEL", "").strip()
 CHROMA_DB_PATH      = Path(os.getenv("CHROMA_DB_PATH", str(PROJECT_DIR / "data" / "chroma")))
 
 # --- Chat conversations (SQLite) ---

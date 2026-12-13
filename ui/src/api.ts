@@ -33,6 +33,8 @@ export interface Settings {
   active_cloud: string;
   cloud_providers: CloudProvider[];
   memory_enabled: boolean;
+  /** Who tidies memory after each turn: the chat model, or the local Ollama model. */
+  memory_llm: 'chat' | 'local';
   proactive_enabled: boolean;
   roleplay_enabled: boolean;
   allowed_folders: string[];
@@ -221,3 +223,113 @@ export const answerConfirmation = (conversationId: string, id: string, approve: 
   request<{ ok: boolean }>(`/conversations/${conversationId}/confirm`, {
     method: 'POST', body: JSON.stringify({ id, approve }),
   });
+
+// ── memory (backend/routes/memory.py) ───────────────────────────────
+
+export type Origin = 'user' | 'assistant' | 'external';
+export type Sensitivity = 'none' | 'personal' | 'sensitive' | 'high';
+export type FactCategory = 'profile' | 'preference' | 'plan' | 'event' | 'knowledge';
+
+export interface MemoryFact {
+  id: string;
+  entity_id: string | null;
+  category: FactCategory;
+  content: string;
+  valid_from: string;
+  invalid_at: string | null;
+  origin: Origin;
+  sensitivity: Sensitivity;
+  created_at: string;
+}
+
+export interface MemoryEntity {
+  id: string;
+  kind: string;
+  name: string;
+  aliases: string[];
+  summary: string;
+  status: 'ongoing' | 'done' | 'cancelled' | null;
+  due_at: string | null;
+  ended_at: string | null;
+  origin: Origin;
+  sensitivity: Sensitivity;
+  created_at: string;
+}
+
+export interface MemoryRelation {
+  id: string;
+  src_id: string;
+  rel: string;
+  dst_id: string;
+  invalid_at: string | null;
+  origin: Origin;
+}
+
+export interface MemoryEpisode {
+  id: string;
+  conversation_id: string | null;
+  summary: string;
+  sensitivity: Sensitivity;
+  origin: 'assistant' | 'external';
+  ended_at: string;
+  entity_ids: string[];
+}
+
+export interface MemoryData {
+  entities: MemoryEntity[];
+  relations: MemoryRelation[];
+  facts: MemoryFact[];
+  episodes: MemoryEpisode[];
+  status: {
+    enabled: boolean;
+    memory_llm: 'chat' | 'local';
+    vector_search: { model: string; remote: boolean } | null;
+    legacy_active: boolean;
+  };
+}
+
+/** What a turn changed in memory, stored on the reply's meta.memory. */
+export interface MemoryChange {
+  action: 'added' | 'updated' | 'done' | 'cancelled' | 'reopened' | 'invalidated' | 'forgotten' | 'linked';
+  kind: 'entity' | 'fact' | 'relation';
+  id: string;
+  text: string;
+  origin: Origin;
+  sensitivity: Sensitivity;
+}
+
+export type MemoryNote = { pending: true } | { changes: MemoryChange[]; refused: string[] } | null;
+
+export const getMemory = () => request<MemoryData>('/memory');
+export const clearMemory = () => request<void>('/memory/clear', { method: 'POST' });
+
+export const editFact = (id: string, patch: { content?: string; category?: FactCategory; sensitivity?: 'sensitive' | 'none' }) =>
+  request<MemoryFact>(`/memory/facts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const invalidateFact = (id: string) =>
+  request<MemoryFact>(`/memory/facts/${id}/invalidate`, { method: 'POST' });
+export const deleteFact = (id: string) => request<void>(`/memory/facts/${id}`, { method: 'DELETE' });
+
+export const editEntity = (id: string, patch: { name?: string; summary?: string; due_at?: string; status?: string; aliases?: string[] }) =>
+  request<MemoryEntity>(`/memory/entities/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const deleteEntity = (id: string) => request<void>(`/memory/entities/${id}`, { method: 'DELETE' });
+export const deleteRelation = (id: string) => request<void>(`/memory/relations/${id}`, { method: 'DELETE' });
+
+export const editEpisode = (id: string, summary: string) =>
+  request<MemoryEpisode>(`/memory/episodes/${id}`, { method: 'PATCH', body: JSON.stringify({ summary }) });
+export const deleteEpisode = (id: string) => request<void>(`/memory/episodes/${id}`, { method: 'DELETE' });
+
+/** Delete whatever a 「已更新記憶」 item points at. */
+export const deleteMemoryItem = (kind: MemoryChange['kind'], id: string) =>
+  kind === 'fact' ? deleteFact(id) : kind === 'entity' ? deleteEntity(id) : deleteRelation(id);
+
+/** The whole memory as a JSON file (Blob) for the export button. */
+export async function exportMemory(): Promise<Blob> {
+  let resp: Response;
+  try {
+    resp = await authFetch(`${API_BASE}/memory/export`);
+  } catch {
+    throw new ApiError(OFFLINE);
+  }
+  if (!resp.ok) throw new ApiError(await describe(resp));
+  return resp.blob();
+}

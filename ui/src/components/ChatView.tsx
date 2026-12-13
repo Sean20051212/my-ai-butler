@@ -8,6 +8,7 @@ import {
   type ChatEvent,
   type Conversation,
   type Message,
+  type MemoryNote,
 } from '../api';
 import AssistantBlock, { type Part } from './AssistantBlock';
 import Composer from './Composer';
@@ -18,11 +19,12 @@ interface Props {
   onCreated: (conv: Conversation) => void;
   /** Something changed that affects the list (title, ordering). */
   onActivity: () => void;
+  onOpenMemory?: () => void;
 }
 
 type Block =
   | { kind: 'user'; key: string; text: string }
-  | { kind: 'assistant'; key: string; parts: Part[] };
+  | { kind: 'assistant'; key: string; parts: Part[]; memory?: MemoryNote };
 
 interface Draft {
   parts: Part[];
@@ -49,6 +51,7 @@ function buildBlocks(messages: Message[]): Block[] {
     }
     const meta = (m.meta ?? {}) as Record<string, unknown>;
     if (m.role === 'assistant') {
+      if ('memory' in meta) block.memory = meta.memory as MemoryNote;
       if (m.content.trim()) block.parts.push({ kind: 'text', text: m.content });
       const calls = (meta.tool_calls ?? []) as { id: string; function: { name: string; arguments: string } }[];
       for (const c of calls) {
@@ -109,7 +112,11 @@ function applyEvent(parts: Part[], event: ChatEvent): Part[] {
   }
 }
 
-export default function ChatView({ conversationId, onCreated, onActivity }: Props) {
+// While a reply's memory is still being tidied, re-read the thread this often.
+const MEMORY_POLL_MS = 1500;
+const MEMORY_POLL_MAX = 40;
+
+export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -154,6 +161,24 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
 
   // Stop streaming when the view goes away.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // 「整理記憶中…」: poll until the background write replaces the marker.
+  const pollCount = useRef(0);
+  const memoryPending = messages.some((m) => m.role === 'assistant'
+    && (m.meta as { memory?: { pending?: boolean } } | null)?.memory?.pending === true);
+  useEffect(() => {
+    if (!memoryPending || busy || !conversationId) {
+      pollCount.current = 0;
+      return;
+    }
+    if (pollCount.current >= MEMORY_POLL_MAX) return;
+    const view = viewRef.current;
+    const timer = window.setTimeout(() => {
+      pollCount.current += 1;
+      reload(conversationId, view);
+    }, MEMORY_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [messages, memoryPending, busy, conversationId, reload]);
 
   // Follow the reply as it streams, unless the user scrolled up to read.
   useEffect(() => {
@@ -246,7 +271,7 @@ export default function ChatView({ conversationId, onCreated, onActivity }: Prop
           <div className="messages-inner">
             {blocks.map((b) => (b.kind === 'user'
               ? <div key={b.key} className="msg user"><div className="bubble">{b.text}</div></div>
-              : <AssistantBlock key={b.key} parts={b.parts} />))}
+              : <AssistantBlock key={b.key} parts={b.parts} memory={b.memory} onOpenMemory={onOpenMemory} />))}
             {pendingUser !== null && (
               <div className="msg user"><div className="bubble">{pendingUser}</div></div>
             )}

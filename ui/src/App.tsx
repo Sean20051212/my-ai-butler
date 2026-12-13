@@ -24,6 +24,8 @@ export default function App() {
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Settings | null>(null);
   const [petOpen, setPetOpen] = useState(false);
+  // Section to scroll to when the settings page opens (e.g. from 「管理記憶」).
+  const [focus, setFocus] = useState<'memory' | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -101,7 +103,7 @@ export default function App() {
         onSelect={(id) => { setActiveId(id); setView('chat'); }}
         onRename={onRename}
         onDelete={onDelete}
-        onOpenSettings={() => setView('settings')}
+        onOpenSettings={() => { setFocus(null); setView('settings'); }}
       />
       <main className="main">
         <div className="topbar">
@@ -134,9 +136,10 @@ export default function App() {
           </div>
         )}
         {view === 'chat' ? (
-          <ChatView conversationId={activeId} onCreated={onCreated} onActivity={refresh} />
+          <ChatView conversationId={activeId} onCreated={onCreated} onActivity={refresh}
+            onOpenMemory={() => { setFocus('memory'); setView('settings'); }} />
         ) : (
-          <SettingsPage settings={settings} onChange={setSettings} petOpen={petOpen} />
+          <SettingsPage settings={settings} onChange={setSettings} petOpen={petOpen} focus={focus} />
         )}
       </main>
     </div>

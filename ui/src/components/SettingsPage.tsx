@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import GoogleSection from './GoogleSection';
+import MemorySection from './MemorySection';
 import {
   ApiError,
   addCloudProvider,
@@ -18,12 +19,14 @@ interface Props {
   settings: Settings | null;
   onChange: (s: Settings) => void;
   petOpen: boolean;
+  /** Scroll to this section when the page opens. */
+  focus?: 'memory' | null;
 }
 
 const errText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
 const inElectron = typeof window !== 'undefined' && !!window.butler;
 
-export default function SettingsPage({ settings, onChange, petOpen }: Props) {
+export default function SettingsPage({ settings, onChange, petOpen, focus }: Props) {
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
   const [localModel, setLocalModel] = useState(settings?.chat_model ?? '');
   const [form, setForm] = useState({ name: '', base_url: '', model: '', api_key: '' });
@@ -34,6 +37,10 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
   useEffect(() => { setLocalModel(settings?.chat_model ?? ''); }, [settings?.chat_model]);
   const loadTools = () => { getTools().then(setTools).catch(() => setTools(null)); };
   useEffect(loadTools, []);
+  const loaded = !!settings;
+  useEffect(() => {
+    if (focus === 'memory' && loaded) document.getElementById('memory-section')?.scrollIntoView({ block: 'start' });
+  }, [focus, loaded]);
 
   if (!settings) {
     return <div className="settings"><div className="settings-inner"><h2>設定</h2><p className="note">正在載入設定…</p></div></div>;
@@ -253,15 +260,7 @@ export default function SettingsPage({ settings, onChange, petOpen }: Props) {
           )}
         </section>
 
-        <section className="card">
-          <h3>記憶</h3>
-          <p className="desc">開啟後會參考以前聊過的內容回答，並把新的對話記下來。需要在 .env 設定 OBSIDIAN_VAULT_PATH。</p>
-          <div className="row">
-            <label htmlFor="memory">長期記憶</label>
-            <input id="memory" type="checkbox" className="switch" checked={settings.memory_enabled}
-              onChange={(e) => run(() => updateSettings({ memory_enabled: e.target.checked }), '已更新')} />
-          </div>
-        </section>
+        <MemorySection settings={settings} onSettings={onChange} />
       </div>
     </div>
   );

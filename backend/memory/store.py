@@ -569,7 +569,7 @@ class MemoryStore:
                 "sensitive" if cur["sensitivity"] == "sensitive" else None)
             level = _guard(summary, tag=tag)
             db.execute("UPDATE episodes SET summary=?, sensitivity=?, origin=?, ended_at=? WHERE id=?",
-                       (summary, level, origin, _iso(ended_at, "結束時間") or now(), episode_id))
+                       (summary, level, origin, _iso(ended_at, "結束時間") or cur["ended_at"], episode_id))
             for ent in dict.fromkeys(entity_ids):
                 if ent in cur["entity_ids"]:
                     continue

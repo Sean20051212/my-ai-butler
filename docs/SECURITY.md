@@ -41,6 +41,7 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
   - 正確標示 `read_only_hint`、`open_world_hint`。沒有標示的工具，會被當成「會改動東西、會連外」。
   - 回傳私人資料的內建 server，不要加進 `PUBLIC_DATA_SERVERS`。
 - **新的提示詞內容**：代理模式不要自動把私人資料（使用者檔案等）放進提示詞，改做成工具讓助理按需取用。真的必須放進提示詞時（例如記憶），要讓 `AgentTurn` 的 `private_context` 為真；內容含外部來源時，`untrusted_context` 也要為真。
+- **記憶管理 API**（`/memory`）和其他路由一樣受通行碼保護，不要加例外；使用者在介面上的修改也要經過 `MemoryStore`，不能改掉一筆記憶的來源。
 - **寫入記憶**：一律經過 `MemoryStore`，不要直接寫 `memory.db`，否則來源規則和機密檢查會被繞過。來源要照實標：工具結果、網頁、信件、檔案的內容都是 `external`。自動整理的規則在 `backend/memory/consolidate.py`，不要把工具結果原文交給整理模型；呼叫 `LayeredMemory.consolidate` 時，`Turn.untrusted` 要包含「這一輪讀過外部內容」和「提示詞裡有外部來源的記憶」兩種情況。
 - **「使用者給的網址」例外**：只適用於唯一會送出去的內容就是網址的工具（`URL_TOOLS`）。新增其他工具前，確認它沒有其他參數會被送到外部。
 - **新的 log 輸出**：不要印出完整的 API key 或通行碼；新增其他格式的密鑰時，在 `backend/logfile.py` 的遮罩規則補上。

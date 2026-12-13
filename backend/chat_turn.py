@@ -259,15 +259,25 @@ def _remember(memory, store: ConversationStore, conversation_id: str, user_msg: 
                 conversation_id=conversation_id, user_message_id=user_msg["id"],
                 tools_used=_tools_used(store, conversation_id, user_msg["id"]),
                 untrusted=untrusted)   # persona: set once persona cards exist (phase 4)
+    if not getattr(memory, "enabled", True):
+        return
     llm = convo.memory_llm()
+    # Lets the chat know a 「已更新記憶」 line may still appear under this reply.
+    store.update_meta(reply_msg["id"], memory={"pending": True})
 
     def _write():
+        result = None
         try:
             outcome = memory.consolidate(turn, llm)
             if outcome is not None and outcome.noteworthy:
-                store.update_meta(reply_msg["id"], memory=outcome.to_meta())
+                result = outcome.to_meta()
         except Exception as exc:
             print(f"chat memory write error: {exc}")
+        finally:
+            try:
+                store.update_meta(reply_msg["id"], memory=result)
+            except Exception as exc:
+                print(f"chat memory note error: {exc}")
 
     try:
         asyncio.get_running_loop().run_in_executor(None, _write)

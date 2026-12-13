@@ -10,6 +10,7 @@ from backend.models.character import CharacterState
 from backend.routes.chat import router as chat_router
 from backend.routes.conversations import router as conversations_router
 from backend.routes.google import router as google_router
+from backend.routes.memory import router as memory_router
 from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
 from backend.routes.ws import router as ws_router
@@ -65,3 +66,4 @@ app.include_router(settings_router)
 app.include_router(conversations_router)
 app.include_router(tools_router)
 app.include_router(google_router)
+app.include_router(memory_router)

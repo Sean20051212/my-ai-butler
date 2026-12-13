@@ -223,7 +223,7 @@ JSON 格式（沒有的欄位給空清單）：
 - status 可以是 ongoing（進行中，有期限或還沒做完的事）、done、cancelled，不是任務就給 null。
 - about 可以是 "user"（關於使用者本人）、舊記憶的 E 編號、或 new_entities 的 ref。
 - forget 填舊記憶的編號（E 或 F）。
-- episode 是整段對話（含之前的摘要）的摘要，沒有值得記的內容就給空字串。"""
+- episode 是「整段對話」的摘要：如果有【這段對話之前的摘要】，要保留它的重點，再加上這輪的新內容（不是只寫這一輪）。一到三句；整段對話都沒有值得記的內容才給空字串。"""
 
 
 def build_messages(known: _Known, turn: Turn, episode: dict | None) -> list[dict]:
@@ -236,7 +236,7 @@ def build_messages(known: _Known, turn: Turn, episode: dict | None) -> list[dict
         f"【已經記住的】\n{known.as_text()}",
     ]
     if episode:
-        parts.append(f"【這段對話之前的摘要】\n{episode['summary']}")
+        parts.append(f"【這段對話之前的摘要】（episode 要保留這裡的重點）\n{episode['summary']}")
     parts.append(f"【使用者說】\n{_cut(turn.user_text)}")
     if turn.tools_used:
         parts.append("【助理這輪用了工具】" + "、".join(dict.fromkeys(turn.tools_used))

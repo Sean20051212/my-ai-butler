@@ -41,6 +41,7 @@
    - [x] 第 1 步：向量模型改用 bge-m3（開發期走使用者學校的 OpenAI 相容 API，`.env` 的 `EMBED_API_*`；正式版預設要換回本地模型），門檻 0.55。實測見計畫文件。舊記憶紀錄仍寫著「芙寧娜」，要一起整理。
    - [x] 第 2–3 步：`backend/memory/`（`store.py` 資料庫與來源規則、`sensitive.py` 機密／個資偵測、`index.py` 向量索引、`context.py` 每輪帶入的記憶）
    - [x] 第 4 步：`consolidate.py` 每輪回答後自動整理（防污染規則見 `docs/SECURITY.md`），結果存在助理訊息的 `meta.memory`；設定 `memory_llm`（預設跟聊天同一個模型）
+   - [x] 第 5 步：`/memory` API（`backend/routes/memory.py`）、設定頁的記憶管理（`ui/src/components/MemorySection.tsx`）、回答下方的「已更新記憶」（`MemoryNote.tsx`）
 4. [ ] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大，記憶完成後做）：
    - 角色卡：資料格式、設定頁編輯器、保存多張並切換、預設角色「個人管家」；拿掉 `roleplay_enabled` 開關，提示詞改成「固定的安全規則 + 目前角色卡」。
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。

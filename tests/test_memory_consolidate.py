@@ -306,8 +306,10 @@ def test_chat_turn_writes_memory_and_notes_it_on_the_reply(store, tmp_path, monk
 
     events = asyncio.run(run())        # asyncio.run waits for the background write
     assert events[-1]["type"] == "done"
+    assert events[-1]["message"]["id"] == chats.messages(c["id"])[-1]["id"]
     assert store.find_entities("作業三")
     reply = chats.messages(c["id"])[-1]
+    assert reply["meta"]["memory"].get("pending") is None      # the marker was replaced
     assert reply["role"] == "assistant"
     assert any(ch["text"].startswith("作業三") for ch in reply["meta"]["memory"]["changes"])
     assert legacy_writes == []         # chat no longer appends to the old notes
@@ -338,3 +340,19 @@ def test_v1_database_is_migrated(tmp_path):
     assert s.add_episode("x")["origin"] == "assistant"
     s.close()
     assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_nothing_new_clears_the_pending_marker(store, tmp_path, monkeypatch):
+    monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
+    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", False)
+    monkeypatch.setattr(convo_mod, "llm_provider", ChatAndMemoryLLM({"episode": ""}))
+    chats = ConversationStore(tmp_path / "chats.db")
+    c = chats.create()
+
+    async def run():
+        return [e async for e in stream_reply(chats, c["id"], "嗨", CharacterState(),
+                                              LayeredMemory(store, None, None))]
+
+    asyncio.run(run())
+    assert chats.messages(c["id"])[-1]["meta"] == {"memory": None}
+    chats.close()

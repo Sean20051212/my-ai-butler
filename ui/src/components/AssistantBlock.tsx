@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
+import type { MemoryNote as Note } from '../api';
 import { prettyArgs, toolHint, toolLabel } from '../toolLabels';
 import Markdown from './Markdown';
+import MemoryNote from './MemoryNote';
 
 export interface ConfirmState {
   reason: 'changes' | 'outbound';
@@ -27,6 +29,9 @@ interface Props {
   streaming?: boolean;
   error?: string;
   onConfirm?: (id: string, approve: boolean) => void;
+  /** What this turn remembered (meta.memory of the reply). */
+  memory?: Note;
+  onOpenMemory?: () => void;
 }
 
 const REASON_TEXT: Record<ConfirmState['reason'], string> = {
@@ -97,7 +102,7 @@ function ToolStep({ part, onConfirm }: { part: Extract<Part, { kind: 'tool' }>; 
   );
 }
 
-export default function AssistantBlock({ parts, streaming, error, onConfirm }: Props) {
+export default function AssistantBlock({ parts, streaming, error, onConfirm, memory, onOpenMemory }: Props) {
   const last = parts[parts.length - 1];
   const waiting = streaming && (!last || last.kind === 'tool' && !!last.result);
   return (
@@ -121,6 +126,7 @@ export default function AssistantBlock({ parts, streaming, error, onConfirm }: P
         })}
         {waiting && <span className="thinking cursor">{last ? '繼續處理中' : '思考中'}</span>}
         {error && <div className="msg-error">⚠ {error}</div>}
+        <MemoryNote note={memory} onOpenMemory={onOpenMemory} />
       </div>
     </div>
   );

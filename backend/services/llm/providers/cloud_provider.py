@@ -1,6 +1,6 @@
 import asyncio
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
 from backend.config import (
     CHAT_TEMPERATURE,
@@ -50,6 +50,21 @@ class CloudLLMProvider(BaseLLMProvider):
             frequency_penalty=0.3,
         )
         return completion.choices[0].message.content
+
+    def chat_json(self, messages: list) -> str:
+        """JSON mode, low temperature, no repetition penalty (it breaks JSON)."""
+        self._require_key()
+        try:
+            completion = self._client.chat.completions.create(
+                model=self._model, messages=messages, temperature=0.2,
+                response_format={"type": "json_object"},
+            )
+        except BadRequestError:
+            # Some OpenAI-compatible APIs don't know response_format.
+            completion = self._client.chat.completions.create(
+                model=self._model, messages=messages, temperature=0.2,
+            )
+        return completion.choices[0].message.content or ""
 
     async def chat_stream(self, messages: list):
         self._require_key()

@@ -23,6 +23,7 @@ class SettingsPatch(BaseModel):
     chat_model: str | None = None         # local model
     active_cloud: str | None = None       # selected external model name
     memory_enabled: bool | None = None
+    memory_llm: str | None = None          # "chat" (same model as chat) | "local" (Ollama)
     proactive_enabled: bool | None = None  # she may start a topic when idle
     roleplay_enabled: bool | None = None   # chat UI uses the role card instead of the assistant prompt
     allowed_folders: list[str] | None = None  # folders the file tools may access

@@ -150,7 +150,8 @@ def build_context(store: MemoryStore, index: MemoryIndex | None, query: str, *,
             latest = store.episodes(entity_id=e["id"], limit=1)
             if latest:
                 ep = latest[0]
-                lines.append((f"episode:{ep['id']}", f"{local_date(ep['ended_at'])} {ep['summary']}", False))
+                lines.append((f"episode:{ep['id']}", f"{local_date(ep['ended_at'])} {ep['summary']}",
+                              ep["origin"] == "external"))
         b.section("【提到的事物】", lines)
 
         # 4: semantic search.
@@ -174,7 +175,8 @@ def build_context(store: MemoryStore, index: MemoryIndex | None, query: str, *,
                 elif h.kind == "entity":
                     lines.append((h.doc_id, *_line_ext(store, row, row["origin"] == "external", links=False)))
                 else:
-                    lines.append((h.doc_id, f"{local_date(row['ended_at'])} {row['summary']}", False))
+                    lines.append((h.doc_id, f"{local_date(row['ended_at'])} {row['summary']}",
+                                  row["origin"] == "external"))
             b.section("【可能相關的記憶】", lines)
 
     return b.result()
@@ -200,6 +202,8 @@ def format_recall(store: MemoryStore, index: MemoryIndex | None, query: str, *, 
         lines.append(line)
         for ep in store.episodes(entity_id=e["id"], limit=3):
             seen.add(f"episode:{ep['id']}")
+            if ep["origin"] == "external":
+                continue
             lines.append(f"{local_date(ep['ended_at'])} {ep['summary']}")
 
     if index is not None:

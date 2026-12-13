@@ -28,6 +28,7 @@ import asyncio
 from backend import conversation as convo
 from backend import runtime_config
 from backend.agent import AgentTurn
+from backend.memory.consolidate import Turn
 from backend.memory.context import MemoryContext
 from backend.services.llm import get_assistant_system_prompt, get_dynamic_system_prompt
 from backend.services.llm.base import BaseLLMProvider
@@ -175,7 +176,8 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
             async for event in turn.events():
                 yield event
             if turn.final_message:
-                _remember(memory, text, turn.final_message["content"], "neutral", state)
+                _remember(memory, store, conversation_id, user_msg, turn.final_message,
+                          untrusted=turn.untrusted_seen)
         except Exception as exc:
             turn.save_partial()
             yield {"type": "error", "error": f"{type(exc).__name__}: {exc}"}
@@ -210,7 +212,8 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
         assistant_msg = store.add_message(conversation_id, "assistant", reply)
         saved = True
         yield {"type": "done", "message": assistant_msg}
-        _remember(memory, text, reply, emotion_found[0] if emotion_found else "neutral", state)
+        _remember(memory, store, conversation_id, user_msg, assistant_msg,
+                  untrusted=mem.untrusted)
     except Exception as exc:
         if not saved:
             _save_partial(store, conversation_id, parts)
@@ -232,14 +235,37 @@ def _save_partial(store: ConversationStore, conversation_id: str, parts: list[st
         print(f"chat partial save error: {exc}")
 
 
-def _remember(memory, user_text: str, reply: str, emotion: str, state) -> None:
-    """Write the exchange to long-term memory off the request path (best-effort)."""
-    if memory is None:
+def _tools_used(store: ConversationStore, conversation_id: str, after_id: int) -> list[str]:
+    """Names of the tools that ran in this turn (their output stays out of memory)."""
+    try:
+        msgs = store.messages(conversation_id, limit=HISTORY_LIMIT * 2)
+    except ConversationNotFound:
+        return []
+    return [(m.get("meta") or {}).get("name", "?") for m in msgs
+            if m["role"] == "tool" and m["id"] > after_id]
+
+
+def _remember(memory, store: ConversationStore, conversation_id: str, user_msg: dict,
+              reply_msg: dict, *, untrusted: bool) -> None:
+    """Tidy this exchange into long-term memory, off the request path.
+
+    The changes are stored on the reply's ``meta["memory"]`` so the chat can
+    show 「已更新記憶」 under it. *untrusted*: outside content was in play
+    this turn, so the reply may carry a stranger's words (see consolidate.py).
+    """
+    if memory is None or not hasattr(memory, "consolidate"):
         return
+    turn = Turn(user_text=user_msg["content"], reply=reply_msg["content"],
+                conversation_id=conversation_id, user_message_id=user_msg["id"],
+                tools_used=_tools_used(store, conversation_id, user_msg["id"]),
+                untrusted=untrusted)   # persona: set once persona cards exist (phase 4)
+    llm = convo.memory_llm()
 
     def _write():
         try:
-            memory.write_memory(user_text, reply, emotion, state)
+            outcome = memory.consolidate(turn, llm)
+            if outcome is not None and outcome.noteworthy:
+                store.update_meta(reply_msg["id"], memory=outcome.to_meta())
         except Exception as exc:
             print(f"chat memory write error: {exc}")
 

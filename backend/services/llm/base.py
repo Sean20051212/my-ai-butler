@@ -43,3 +43,11 @@ class BaseLLMProvider(abc.ABC):
         raise NotImplementedError(
             f"{type(self).__name__} 不支援工具呼叫（chat_events）"
         )
+
+    def chat_json(self, messages: list) -> str:
+        """Blocking call for a JSON answer (memory consolidation).
+
+        Providers that can force JSON output, turn reasoning off or lower the
+        temperature override this; the default is a plain ``chat``.
+        """
+        return self.chat(messages)

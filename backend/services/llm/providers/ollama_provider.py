@@ -1,6 +1,6 @@
 import asyncio
 
-from ollama import AsyncClient
+from ollama import AsyncClient, Client
 from openai import OpenAI
 
 from backend.config import CHAT_MODEL, CHAT_TEMPERATURE, OLLAMA_BASE_URL, OLLAMA_NUM_CTX
@@ -23,6 +23,7 @@ class OllamaProvider(BaseLLMProvider):
         )
         # Native client for tool-using turns; created lazily (needs a running loop).
         self._native = None
+        self._sync_native = None   # blocking native client for chat_json
 
     def chat(self, messages: list) -> str:
         # Plain-text output ([emotion]spoken text); no JSON mode now that the
@@ -34,6 +35,17 @@ class OllamaProvider(BaseLLMProvider):
             frequency_penalty=0.3,
         )
         return completion.choices[0].message.content
+
+    def chat_json(self, messages: list) -> str:
+        """Native API: output constrained to JSON, thinking off (faster; the
+        task is extraction, not reasoning)."""
+        if self._sync_native is None:
+            self._sync_native = Client(host=OLLAMA_BASE_URL)
+        response = self._sync_native.chat(
+            model=self._model, messages=messages, format="json", think=False,
+            options={"temperature": 0.2, "num_ctx": OLLAMA_NUM_CTX},
+        )
+        return response.message.content or ""
 
     async def chat_stream(self, messages: list):
         """Yield reply text chunks as the model produces them.

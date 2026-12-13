@@ -202,6 +202,24 @@ class ConversationStore:
         return {"id": cur.lastrowid, "conversation_id": conversation_id,
                 "role": role, "content": content, "meta": meta or None, "created_at": now}
 
+    def update_meta(self, message_id: int, **meta) -> dict | None:
+        """Merge keys into a message's meta (e.g. the memory changes of its turn).
+
+        Returns the new meta, or None when the message no longer exists
+        (the conversation was deleted meanwhile)."""
+        with self._lock, self._db:
+            row = self._db.execute("SELECT meta FROM messages WHERE id = ?", (message_id,)).fetchone()
+            if row is None:
+                return None
+            try:
+                cur = json.loads(row["meta"]) if row["meta"] else {}
+            except (TypeError, ValueError):
+                cur = {}
+            cur.update(meta)
+            self._db.execute("UPDATE messages SET meta = ? WHERE id = ?",
+                             (json.dumps(cur, ensure_ascii=False), message_id))
+        return cur
+
     def messages(self, conversation_id: str, limit: int | None = None) -> list[dict]:
         """Messages oldest-first; with *limit*, only the most recent *limit*."""
         if self.get(conversation_id) is None:

@@ -40,6 +40,13 @@ def _build_llm():
 llm_provider = _build_llm()
 
 
+def memory_llm():
+    """The model that tidies memory after each turn (setting ``memory_llm``)."""
+    if runtime_config.get("memory_llm") == "local" and not isinstance(llm_provider, OllamaProvider):
+        return OllamaProvider(model=runtime_config.get("chat_model"))
+    return llm_provider
+
+
 def reload_llm() -> str:
     """Rebuild the active LLM provider (call after the settings change)."""
     global llm_provider

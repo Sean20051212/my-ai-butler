@@ -30,7 +30,7 @@ from pathlib import Path
 
 from backend.memory import sensitive
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 ORIGINS = ("user", "assistant", "external")
 FACT_CATEGORIES = ("profile", "preference", "plan", "event", "knowledge")
@@ -96,6 +96,7 @@ CREATE TABLE episodes (
     persona         TEXT,
     summary         TEXT NOT NULL,
     sensitivity     TEXT NOT NULL DEFAULT 'none',
+    origin          TEXT NOT NULL DEFAULT 'assistant' CHECK (origin IN ('assistant', 'external')),
     started_at      TEXT NOT NULL,
     ended_at        TEXT NOT NULL,
     created_at      TEXT NOT NULL
@@ -163,6 +164,11 @@ def _check_origin(origin: str) -> None:
         raise ValueError(f"未知的來源：{origin}")
 
 
+def _check_episode_origin(origin: str) -> None:
+    if origin not in ("assistant", "external"):
+        raise ValueError(f"對話摘要的來源只能是 assistant 或 external：{origin}")
+
+
 def _guard(*texts: str, tag: str | None = None) -> str:
     """Refuse secrets; return the row's sensitivity (rules + model tag)."""
     findings = [f for t in texts for f in sensitive.scan(t)]
@@ -210,6 +216,14 @@ class MemoryStore:
                     if stmt.strip():
                         self._db.execute(stmt)
                 self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        if version < 2:
+            # v2: episodes record whether the conversation read outside content.
+            with self.transaction():
+                self._db.execute(
+                    "ALTER TABLE episodes ADD COLUMN origin TEXT NOT NULL DEFAULT 'assistant'"
+                    " CHECK (origin IN ('assistant', 'external'))")
+                self._db.execute("PRAGMA user_version = 2")
 
     @contextmanager
     def transaction(self):
@@ -498,16 +512,20 @@ class MemoryStore:
     def add_episode(self, summary: str, *, conversation_id: str | None = None,
                     persona: str | None = None, entity_ids: list[str] | tuple = (),
                     started_at: str | None = None, ended_at: str | None = None,
-                    sensitivity: str | None = None) -> dict:
+                    sensitivity: str | None = None, origin: str = "assistant") -> dict:
+        """A conversation summary. ``origin='external'`` when the conversation
+        read outside content (web pages, mail, files): the summary may then
+        carry text a stranger wrote."""
+        _check_episode_origin(origin)
         summary = _clean(summary, "摘要")
         started_at, ended_at = _iso(started_at, "開始時間"), _iso(ended_at, "結束時間")
         level = _guard(summary, tag=sensitivity)
         eid, ts = _id(), now()
         with self.transaction() as db:
             db.execute(
-                "INSERT INTO episodes (id, conversation_id, persona, summary, sensitivity,"
-                " started_at, ended_at, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (eid, conversation_id, persona, summary, level, started_at or ts, ended_at or ts, ts))
+                "INSERT INTO episodes (id, conversation_id, persona, summary, sensitivity, origin,"
+                " started_at, ended_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (eid, conversation_id, persona, summary, level, origin, started_at or ts, ended_at or ts, ts))
             for ent in dict.fromkeys(entity_ids):
                 self.entity(ent)
                 db.execute("INSERT INTO episode_entities (episode_id, entity_id) VALUES (?, ?)", (eid, ent))
@@ -527,6 +545,38 @@ class MemoryStore:
                 "SELECT e.* FROM episodes e JOIN episode_entities x ON x.episode_id = e.id"
                 " WHERE x.entity_id = ? ORDER BY e.ended_at DESC LIMIT ?", (entity_id, limit))
         return self._read("SELECT * FROM episodes ORDER BY ended_at DESC LIMIT ?", (limit,))
+
+    def conversation_episode(self, conversation_id: str) -> dict | None:
+        """The (latest) episode written for a conversation, if any."""
+        row = self._one("SELECT id FROM episodes WHERE conversation_id = ? ORDER BY ended_at DESC LIMIT 1",
+                        (conversation_id,))
+        return self.episode(row["id"]) if row else None
+
+    def update_episode(self, episode_id: str, *, summary: str | None = None,
+                       entity_ids: list[str] | tuple = (), ended_at: str | None = None,
+                       sensitivity: str | None = None, origin: str | None = None) -> dict:
+        """Revise a conversation's summary as it goes on; links are only added.
+
+        Once a conversation has read outside content its summary stays
+        ``external`` (a later clean turn can't launder it)."""
+        with self.transaction() as db:
+            cur = self.episode(episode_id)
+            if origin is not None:
+                _check_episode_origin(origin)
+            origin = "external" if "external" in (origin, cur["origin"]) else "assistant"
+            summary = _clean(summary if summary is not None else cur["summary"], "摘要")
+            tag = sensitivity if sensitivity is not None else (
+                "sensitive" if cur["sensitivity"] == "sensitive" else None)
+            level = _guard(summary, tag=tag)
+            db.execute("UPDATE episodes SET summary=?, sensitivity=?, origin=?, ended_at=? WHERE id=?",
+                       (summary, level, origin, _iso(ended_at, "結束時間") or now(), episode_id))
+            for ent in dict.fromkeys(entity_ids):
+                if ent in cur["entity_ids"]:
+                    continue
+                self.entity(ent)
+                db.execute("INSERT INTO episode_entities (episode_id, entity_id) VALUES (?, ?)",
+                           (episode_id, ent))
+        return self.episode(episode_id)
 
     def delete_episode(self, episode_id: str) -> None:
         if not self._write("DELETE FROM episodes WHERE id = ?", (episode_id,)):
@@ -586,7 +636,7 @@ class MemoryStore:
                          {"kind": "fact", "valid": 0 if f["invalid_at"] else 1, "origin": f["origin"]}))
         for ep in episodes:
             docs.append((f"episode:{ep['id']}", ep["summary"],
-                         {"kind": "episode", "valid": 1, "origin": "assistant"}))
+                         {"kind": "episode", "valid": 1, "origin": ep["origin"]}))
         return docs
 
     def index_state(self, collection: str) -> dict[str, str]:

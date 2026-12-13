@@ -30,6 +30,7 @@ _DEFAULTS = {
     "active_cloud":   "",                       # name of the selected external model
     "cloud_providers": [],                      # [{name, base_url, model, api_key}]
     "memory_enabled": bool(OBSIDIAN_VAULT_PATH),
+    "memory_llm":     "chat",                   # who tidies memory: "chat" (same model) | "local" (Ollama)
     "proactive_enabled": True,                  # she may start a topic when idle
     "roleplay_enabled": False,                  # chat UI: role card vs. neutral assistant
     "allowed_folders": [],                      # folders the file tools may read (none by default)
@@ -94,6 +95,7 @@ def active_cloud_provider() -> dict | None:
 
 
 MAX_ALLOWED_FOLDERS = 20
+MEMORY_LLM_CHOICES = ("chat", "local")
 
 
 def clean_folders(folders) -> list[str]:
@@ -139,8 +141,10 @@ def public_settings() -> dict:
 
 def update(patch: dict) -> dict:
     """Apply and persist a partial update of the top-level scalar keys."""
-    allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled",
+    allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled", "memory_llm",
                "proactive_enabled", "roleplay_enabled", "allowed_folders")
+    if patch.get("memory_llm") is not None and patch["memory_llm"] not in MEMORY_LLM_CHOICES:
+        raise ValueError(f"memory_llm 只能是 {' 或 '.join(MEMORY_LLM_CHOICES)}")
     if patch.get("allowed_folders") is not None:
         patch = {**patch, "allowed_folders": clean_folders(patch["allowed_folders"])}
     with _lock:

@@ -179,7 +179,7 @@ def test_layered_memory_switch_and_legacy_bridge(store, index, monkeypatch):
     homework(store)
     index.sync()
     assert "作業三" in mem.context("貓").text and "舊記憶" not in mem.context("貓").text
-    # Writes still go to the old memory until step 4.
+    # The voice path still writes to the old memory until step 6.
     mem.write_memory("u", "a", "neutral", None)
     assert legacy.written
 

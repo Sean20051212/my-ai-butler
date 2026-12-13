@@ -1,10 +1,12 @@
-"""Built-in MCP server: recall past conversations on demand.
+"""Built-in MCP server: dig deeper into memory on demand.
 
-The assistant used to get the closest memories pasted into every turn. That
-put old private text into every conversation, so every later web request had
-to be confirmed. Now memories stay aside until the model asks for them with
-``recall``; only then does the conversation count as holding private data
-(the server is not in PUBLIC_DATA_SERVERS).
+Each turn already carries the always-on memory and the closest matches
+(backend/memory/context.py). ``recall`` searches wider: more results, a lower
+threshold, and facts that are no longer true (history questions).
+
+Its output is trusted (TRUSTED_OUTPUT_SERVERS) but private (not in
+PUBLIC_DATA_SERVERS), so memories taken from outside content are left out of
+it (``format_recall``).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ DISABLED = "記憶功能目前是關閉的（設定 → 記憶）。"
 
 
 def make_server(memory) -> MCPServer:
-    """A memory server bound to the app's MemoryService."""
+    """A memory server bound to the app's LayeredMemory."""
     server = MCPServer("memory", instructions="回想過去和使用者的對話。", log_level="WARNING")
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
@@ -33,7 +35,10 @@ def make_server(memory) -> MCPServer:
         query = (query or "").strip()
         if not query:
             return "請提供要回想的關鍵字。"
-        found = await asyncio.to_thread(memory.query, query)
+        try:
+            found = await asyncio.to_thread(memory.recall, query)
+        except Exception as exc:
+            return f"記憶搜尋失敗：{type(exc).__name__}: {exc}"
         return found or NO_RESULTS
 
     return server

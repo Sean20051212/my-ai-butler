@@ -78,7 +78,8 @@ class AgentTurn:
                  conversation_id: str, messages: list[dict],
                  clean: Callable[[str], str] = lambda s: s,
                  confirm: ConfirmationBroker | None = None,
-                 private_context: bool = False) -> None:
+                 private_context: bool = False,
+                 untrusted_context: bool = False) -> None:
         self.llm = llm
         self.tools = tools
         self.store = store
@@ -91,7 +92,8 @@ class AgentTurn:
         # the user's OK (see ToolManager.confirmation_reason):
         #   private_data_seen — the user's files, mail, … (or *private_context*:
         #                       private text in the prompt itself, e.g. memories)
-        #   untrusted_seen    — text written by others (web pages, mail, files)
+        #   untrusted_seen    — text written by others (web pages, mail, files;
+        #                       or *untrusted_context*: memories taken from such text)
         names = {}                          # tool_call_id → tool name, from history
         for m in messages:
             if m.get("role") == "assistant":
@@ -99,7 +101,7 @@ class AgentTurn:
                     names[c.get("id")] = c.get("function", {}).get("name", "")
         earlier = [tools.get(n) for n in names.values()]
         self.private_data_seen = private_context or any(i is not None and i.private_data for i in earlier)
-        self.untrusted_seen = any(i is not None and i.untrusted_output for i in earlier)
+        self.untrusted_seen = untrusted_context or any(i is not None and i.untrusted_output for i in earlier)
         # Text a fetched URL may be quoted from: the user's words, public results.
         self.quotable: list[str] = [m["content"] for m in messages
                                     if m.get("role") == "user" and isinstance(m.get("content"), str)]

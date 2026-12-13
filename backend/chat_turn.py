@@ -28,6 +28,7 @@ import asyncio
 from backend import conversation as convo
 from backend import runtime_config
 from backend.agent import AgentTurn
+from backend.memory.context import MemoryContext
 from backend.services.llm import get_assistant_system_prompt, get_dynamic_system_prompt
 from backend.services.llm.base import BaseLLMProvider
 from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
@@ -92,18 +93,17 @@ def _clean(token: str) -> str:
     return converter.convert(convo._ARTIFACT_RE.sub("", token))
 
 
-def _memory_context(memory, history: list[dict]) -> str:
+def _memory_context(memory, history: list[dict]) -> MemoryContext:
+    """Memories for this turn, looked up with the last few user messages."""
     if memory is None:
-        return ""
-    recent = [m["content"] for m in history if m["role"] == "user"][-MEMORY_CONTEXT_TURNS:]
-    query = "\n".join(recent)
-    if not query.strip():
-        return ""
+        return MemoryContext()
+    recent = [m["content"] for m in history
+              if m["role"] == "user" and isinstance(m.get("content"), str)][-MEMORY_CONTEXT_TURNS:]
     try:
-        return memory.query(query)
+        return memory.context("\n".join(recent))
     except Exception as exc:  # memory is best-effort
         print(f"chat memory query error: {exc}")
-        return ""
+        return MemoryContext()
 
 
 async def _strip_emotion(tokens, found: list):
@@ -158,18 +158,19 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
         system_prompt = get_dynamic_system_prompt(state)
     else:
         system_prompt = get_assistant_system_prompt(tools_enabled=use_agent)
-    # Related memories go into every turn (the memory tool can dig deeper).
-    memory_text = await asyncio.to_thread(_memory_context, memory, history)
-    if memory_text:
-        system_prompt += f"\n\n【相關記憶】\n{memory_text}"
+    # Memories go into every turn (the memory tool can dig deeper).
+    mem = await asyncio.to_thread(_memory_context, memory, history)
+    if mem.text:
+        system_prompt += f"\n\n{mem.text}"
     messages = [{"role": "system", "content": system_prompt}]
     messages += to_llm_messages(history)
 
     if use_agent:
         turn = AgentTurn(llm=llm, tools=tools, store=store, conversation_id=conversation_id,
                          messages=messages, clean=_clean, confirm=confirm,
-                         # Memories are private (but not written by strangers).
-                         private_context=bool(memory_text))
+                         # Memories are private; ones taken from web pages or
+                         # mail also count as text written by others.
+                         private_context=mem.private, untrusted_context=mem.untrusted)
         try:
             async for event in turn.events():
                 yield event

@@ -23,6 +23,17 @@ def _temp_conversations_db(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _temp_layered_memory(monkeypatch, tmp_path):
+    """The layered memory database and its vector index live in tmp_path, and
+    nothing is ever sent to a remote embedding API from tests."""
+    import backend.app as app_mod
+    from backend import config
+    monkeypatch.setattr(app_mod, "MEMORY_DB_PATH", tmp_path / "memory.db")
+    monkeypatch.setattr(config, "CHROMA_DB_PATH", tmp_path / "chroma")
+    monkeypatch.setattr(config, "EMBED_API_BASE_URL", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_auth_unless_tested(monkeypatch, tmp_path):
     """Most tests exercise features, not auth: skip the token check and keep the
     token file out of data/. tests/test_auth.py turns enforcement back on."""

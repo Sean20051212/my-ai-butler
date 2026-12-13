@@ -534,6 +534,11 @@ class MemoryStore:
 
     # ── whole store ─────────────────────────────────────────────────
 
+    def is_empty(self) -> bool:
+        with self._lock:
+            return not any(self._db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()
+                           for t in ("entities", "facts", "episodes"))
+
     def export(self) -> dict:
         """Everything, for the user's "export" button (vector bookkeeping excluded)."""
         with self._lock:

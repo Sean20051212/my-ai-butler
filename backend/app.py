@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.auth import TokenAuthMiddleware, get_token
-from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH
+from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH, MEMORY_DB_PATH
 from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
 from backend.routes.chat import router as chat_router
@@ -13,6 +13,7 @@ from backend.routes.google import router as google_router
 from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
 from backend.routes.ws import router as ws_router
+from backend.memory.service import LayeredMemory
 from backend.services.memory import MemoryService
 from backend.storage.conversations import ConversationStore
 from backend.tools.google import GoogleConnector
@@ -24,7 +25,9 @@ async def lifespan(app: FastAPI):
     # ── Startup ────────────────────────────────────────────────────────
     get_token()   # make sure data/auth_token exists before any window asks for it
     app.state.character = CharacterState()
-    app.state.memory    = MemoryService()
+    # Layered memory; the old Obsidian/Chroma memory stays as a bridge until it is migrated.
+    app.state.memory    = LayeredMemory.create(MEMORY_DB_PATH, legacy=MemoryService())
+    app.state.memory.sync_index_async()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
     app.state.tools = ToolManager(builtin_servers(app.state.memory), MCP_SERVERS_PATH)
     app.state.confirmations = ConfirmationBroker()
@@ -37,6 +40,7 @@ async def lifespan(app: FastAPI):
     await app.state.google.close()
     await app.state.tools.close()
     app.state.conversations.close()
+    app.state.memory.close()
     print("my-ai-butler shutting down.")
 
 

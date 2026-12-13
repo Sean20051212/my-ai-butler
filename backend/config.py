@@ -89,6 +89,8 @@ EMBED_API_BASE_URL  = os.getenv("EMBED_API_BASE_URL", "").strip()
 EMBED_API_KEY       = os.getenv("EMBED_API_KEY", "").strip()
 EMBED_API_MODEL     = os.getenv("EMBED_API_MODEL", "").strip()
 CHROMA_DB_PATH      = Path(os.getenv("CHROMA_DB_PATH", str(PROJECT_DIR / "data" / "chroma")))
+# Layered memory (phase 3): entities, relations, facts, episodes.
+MEMORY_DB_PATH      = Path(os.getenv("MEMORY_DB_PATH", str(PROJECT_DIR / "data" / "memory.db")))
 
 # --- Chat conversations (SQLite) ---
 CONVERSATIONS_DB_PATH = Path(os.getenv("CONVERSATIONS_DB_PATH", str(PROJECT_DIR / "data" / "conversations.db")))

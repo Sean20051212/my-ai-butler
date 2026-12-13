@@ -12,8 +12,12 @@ import asyncio
 import base64
 import re
 import time
+from datetime import date
 
 from backend import runtime_config
+from backend.memory.consolidate import Turn
+from backend.memory.context import MemoryContext
+from backend.models.character import CharacterState
 from backend.services.llm import get_dynamic_system_prompt
 from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
 from backend.services.llm.providers.cloud_provider import CloudLLMProvider
@@ -122,23 +126,63 @@ def _memory_query_text(message: str, state) -> str:
     return "\n".join(p for p in parts if p and p.strip())
 
 
-async def _prepare_messages(message: str, state, memory) -> list:
+def _memory_for_turn(memory, message: str, state) -> MemoryContext:
+    """This voice turn's memories (best-effort: a failure means no memories)."""
+    if memory is None:
+        return MemoryContext()
+    try:
+        return memory.context(_memory_query_text(message, state))
+    except Exception as exc:
+        print(f"voice memory query error: {exc}")
+        return MemoryContext()
+
+
+async def _prepare_messages(message: str, state, memory) -> tuple[list, bool]:
     """Perceive (in background) and build the OpenAI-format message list.
 
     Shared by the blocking (``run_turn``) and streaming (``run_turn_streaming``)
     paths so perception, memory injection and the role card stay identical.
+    Also returns whether the prompt holds text written by others (the screen
+    glimpse, or memories taken from outside content): memory consolidation
+    then treats the turn as untrusted.
     """
     _refresh_vision_in_background(state)  # non-blocking; this turn uses cached vision
 
     system_prompt = get_dynamic_system_prompt(state)
-    memory_context = memory.query(_memory_query_text(message, state))
-    if memory_context:
-        system_prompt += f"\n\n【相關記憶】\n{memory_context}"
+    mem = await asyncio.to_thread(_memory_for_turn, memory, message, state)
+    if mem.text:
+        system_prompt += f"\n\n{mem.text}"
 
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(state.chat_history)
     messages.append({"role": "user", "content": message})
-    return messages
+    vision = getattr(state, "latest_vision", "")
+    untrusted = mem.untrusted or bool(vision and vision != CharacterState.latest_vision)
+    return messages, untrusted
+
+
+def remember_voice_turn(memory, message: str, reply: str, untrusted: bool) -> None:
+    """Tidy a voice exchange into memory, off the request path.
+
+    Voice has no stored conversation, so each day's voice chat shares one
+    conversation summary (``voice-YYYY-MM-DD``).
+    """
+    if memory is None or not hasattr(memory, "consolidate") or not getattr(memory, "enabled", True):
+        return
+    turn = Turn(user_text=message, reply=reply, conversation_id=f"voice-{date.today().isoformat()}",
+                untrusted=untrusted)
+    llm = memory_llm()
+
+    def _write():
+        try:
+            memory.consolidate(turn, llm)
+        except Exception as exc:
+            print(f"voice memory write error: {exc}")
+
+    try:
+        asyncio.get_running_loop().run_in_executor(None, _write)
+    except RuntimeError:
+        _write()
 
 
 async def run_turn(message: str, state, memory) -> dict:
@@ -151,7 +195,7 @@ async def run_turn(message: str, state, memory) -> dict:
     start_time = time.time()
 
     try:
-        messages = await _prepare_messages(message, state, memory)
+        messages, untrusted = await _prepare_messages(message, state, memory)
 
         # ── LLM call ───────────────────────────────────────────────────
         raw_content = llm_provider.chat(messages)
@@ -192,7 +236,7 @@ async def run_turn(message: str, state, memory) -> dict:
             result["audio_base64"] = base64.b64encode(audio_bytes).decode("utf-8")
 
         # ── Persist memory ─────────────────────────────────────────────
-        memory.write_memory(message, reply_text, state.current_mood, state)
+        remember_voice_turn(memory, message, reply_text, untrusted)
 
         return result
 
@@ -245,7 +289,7 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None, 
     """
     turn_start = time.time()
     try:
-        messages = await _prepare_messages(message, state, memory)
+        messages, untrusted = await _prepare_messages(message, state, memory)
         print(f"[TURN] 準備(視覺+記憶) {time.time() - turn_start:.2f}s")
 
         collected: list[str] = []
@@ -300,7 +344,7 @@ async def run_turn_streaming(message, state, memory, emit, register_queue=None, 
 
         state.add_to_history(message, full_reply)
         if not proactive:
-            memory.write_memory(message, full_reply, state.current_mood, state)
+            remember_voice_turn(memory, message, full_reply, untrusted)
         await emit({"type": "turn_end"})
 
     except asyncio.CancelledError:

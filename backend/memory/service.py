@@ -1,11 +1,10 @@
 """The app's memory: layered store + vector index, with the old memory as a bridge.
 
-Until the old Obsidian/Chroma memory is migrated (phase 3, step 6), two things
-still go to it:
-- while the new store is empty, ``context`` / ``recall`` fall back to the old
-  search so the assistant doesn't suddenly forget everything;
-- ``query`` / ``write_memory`` (used by the voice path) are passed straight
-  through. Text chat writes with ``consolidate`` (backend/memory/consolidate.py).
+Chat and voice both write with ``consolidate`` (backend/memory/consolidate.py);
+nothing is appended to the old Obsidian notes any more. Until the old memory
+is migrated (phase 3, step 6), ``context`` / ``recall`` still fall back to the
+old search while the new store is empty, so the assistant doesn't suddenly
+forget everything.
 """
 
 from __future__ import annotations
@@ -131,15 +130,6 @@ class LayeredMemory:
         elif outcome.changes:
             self.sync_index_async()
         return outcome
-
-    # ── old memory (voice path), until step 6 ───────────────────────
-
-    def query(self, text: str, n_results: int = 3) -> str:
-        return self.legacy.query(text, n_results) if self.legacy is not None else ""
-
-    def write_memory(self, *args, **kwargs) -> None:
-        if self.legacy is not None:
-            self.legacy.write_memory(*args, **kwargs)
 
     def close(self) -> None:
         if self.store is not None:

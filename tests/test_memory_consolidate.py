@@ -356,3 +356,26 @@ def test_nothing_new_clears_the_pending_marker(store, tmp_path, monkeypatch):
     asyncio.run(run())
     assert chats.messages(c["id"])[-1]["meta"] == {"memory": None}
     chats.close()
+
+
+# ── voice path ──────────────────────────────────────────────────────
+
+def test_voice_turn_reads_and_writes_the_layered_memory(store, monkeypatch):
+    from backend.conversation import _prepare_messages, remember_voice_turn
+    monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
+    remember_homework(store)
+    mem = LayeredMemory(store, None, None)
+    state = CharacterState()
+    monkeypatch.setattr(convo_mod, "_refresh_vision_in_background", lambda s: None)
+    messages, untrusted = asyncio.run(_prepare_messages("嗨", state, mem))
+    assert "作業三" in messages[0]["content"] and not untrusted
+    state.latest_vision = "網頁標題：免費領獎"           # the screen glimpse is someone else's text
+    _, untrusted = asyncio.run(_prepare_messages("嗨", state, mem))
+    assert untrusted
+
+    llm = FakeLLM({"new_facts": [{"about": "user", "category": "plan", "content": "明天要去圖書館", "source": "user"}],
+                   "episode": "聊到明天要去圖書館"})
+    monkeypatch.setattr(convo_mod, "llm_provider", llm)
+    remember_voice_turn(mem, "我明天要去圖書館", "好喔", untrusted=False)   # no loop → runs inline
+    assert any(f["content"] == "明天要去圖書館" for f in store.facts())
+    assert store.episodes()[0]["conversation_id"].startswith("voice-")

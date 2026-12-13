@@ -82,8 +82,6 @@ def get_memory(request: Request):
         "memory_llm": runtime_config.get("memory_llm"),
         "vector_search": None if embedder is None else {
             "model": embedder.model, "remote": embedder.settings.remote},
-        # The old notes still answer while the new store is empty (until step 6).
-        "legacy_active": mem.store.is_empty() and mem.legacy is not None,
     }
     return data
 

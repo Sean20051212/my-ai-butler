@@ -277,7 +277,7 @@ def test_prompt_has_the_date_and_weekday(store):
 # ── LayeredMemory and the chat turn ─────────────────────────────────
 
 def test_paused_memory_writes_nothing(store, monkeypatch):
-    mem = LayeredMemory(store, None, None)
+    mem = LayeredMemory(store, None)
     monkeypatch.setitem(runtime_config._settings, "memory_enabled", False)
     assert mem.consolidate(turn("我住在台中"), FakeLLM(HOMEWORK)) is None
     assert store.is_empty()
@@ -295,9 +295,7 @@ def test_chat_turn_writes_memory_and_notes_it_on_the_reply(store, tmp_path, monk
     monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", False)
     llm = ChatAndMemoryLLM(HOMEWORK)
     monkeypatch.setattr(convo_mod, "llm_provider", llm)
-    legacy_writes = []
-    legacy = type("Legacy", (), {"query": lambda self, *a: "", "write_memory": lambda self, *a: legacy_writes.append(a)})()
-    mem = LayeredMemory(store, None, legacy)
+    mem = LayeredMemory(store, None)
     chats = ConversationStore(tmp_path / "chats.db")
     c = chats.create()
 
@@ -312,7 +310,6 @@ def test_chat_turn_writes_memory_and_notes_it_on_the_reply(store, tmp_path, monk
     assert reply["meta"]["memory"].get("pending") is None      # the marker was replaced
     assert reply["role"] == "assistant"
     assert any(ch["text"].startswith("作業三") for ch in reply["meta"]["memory"]["changes"])
-    assert legacy_writes == []         # chat no longer appends to the old notes
     chats.close()
 
 
@@ -351,7 +348,7 @@ def test_nothing_new_clears_the_pending_marker(store, tmp_path, monkeypatch):
 
     async def run():
         return [e async for e in stream_reply(chats, c["id"], "嗨", CharacterState(),
-                                              LayeredMemory(store, None, None))]
+                                              LayeredMemory(store, None))]
 
     asyncio.run(run())
     assert chats.messages(c["id"])[-1]["meta"] == {"memory": None}
@@ -364,7 +361,7 @@ def test_voice_turn_reads_and_writes_the_layered_memory(store, monkeypatch):
     from backend.conversation import _prepare_messages, remember_voice_turn
     monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
     remember_homework(store)
-    mem = LayeredMemory(store, None, None)
+    mem = LayeredMemory(store, None)
     state = CharacterState()
     monkeypatch.setattr(convo_mod, "_refresh_vision_in_background", lambda s: None)
     messages, untrusted = asyncio.run(_prepare_messages("嗨", state, mem))

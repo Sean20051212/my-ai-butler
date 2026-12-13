@@ -154,37 +154,27 @@ def test_recall_by_name_lists_episodes(store, index):
 
 # ── LayeredMemory ───────────────────────────────────────────────────
 
-class Legacy:
-    def __init__(self):
-        self.written = []
-
-    def query(self, text, n_results=3):
-        return "舊記憶：喜歡貓" if text.strip() else ""
-
-    def write_memory(self, *args):
-        self.written.append(args)
-
-
-def test_layered_memory_switch_and_legacy_bridge(store, index, monkeypatch):
-    legacy = Legacy()
-    mem = LayeredMemory(store, index, legacy)
-    monkeypatch.setitem(runtime_config._settings, "memory_enabled", False)
-    assert mem.context("貓").text == ""
-    monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
-    # Empty new store → the old memory still answers.
-    ctx = mem.context("貓")
-    assert "舊記憶：喜歡貓" in ctx.text and ctx.private and not ctx.untrusted
-    assert mem.recall("貓") == "舊記憶：喜歡貓"
-    # Once the new store has data, it takes over.
+def test_layered_memory_switch(store, index, monkeypatch):
+    mem = LayeredMemory(store, index)
     homework(store)
     index.sync()
-    assert "作業三" in mem.context("貓").text and "舊記憶" not in mem.context("貓").text
-    # Nothing writes to the old memory any more.
-    assert not hasattr(mem, "write_memory")
+    monkeypatch.setitem(runtime_config._settings, "memory_enabled", False)
+    assert mem.context("作業三").text == ""
+    monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
+    ctx = mem.context("作業三")
+    assert "作業三" in ctx.text and ctx.private and not ctx.untrusted
+    assert "作業三" in mem.recall("HW3")
+    # The old Obsidian bridge is gone: nothing reads or writes the old notes.
+    assert not hasattr(mem, "legacy") and not hasattr(mem, "write_memory")
+
+
+def test_unavailable_store_means_no_memory():
+    mem = LayeredMemory(None)
+    assert mem.context("作業三").text == "" and mem.recall("作業三") == ""
 
 
 def test_recall_falls_back_to_names_when_search_is_down(store, index, monkeypatch):
-    mem = LayeredMemory(store, index, None)
+    mem = LayeredMemory(store, index)
     homework(store)
     index.sync()
     index.embedder.fail = True

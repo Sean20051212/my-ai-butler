@@ -284,7 +284,6 @@ export interface MemoryData {
     enabled: boolean;
     memory_llm: 'chat' | 'local';
     vector_search: { model: string; remote: boolean } | null;
-    legacy_active: boolean;
   };
 }
 

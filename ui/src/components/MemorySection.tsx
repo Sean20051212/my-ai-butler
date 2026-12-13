@@ -216,7 +216,6 @@ export default function MemorySection({ settings, onSettings }: Props) {
           向量搜尋：{status.vector_search
             ? `${status.vector_search.model}（${status.vector_search.remote ? '外部服務，送出前會遮蔽個資' : '本機'}）`
             : '停用（只用名稱比對）'}
-          {status.legacy_active && '。新記憶還是空的，目前先參考舊的筆記記憶。'}
         </p>
       )}
 

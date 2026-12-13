@@ -17,7 +17,6 @@ from backend.config import (
     CLOUD_BASE_URL,
     CLOUD_MODEL,
     LLM_PROVIDER,
-    OBSIDIAN_VAULT_PATH,
     PROJECT_DIR,
 )
 
@@ -29,7 +28,7 @@ _DEFAULTS = {
     "chat_model":     CHAT_MODEL,               # local (Ollama) model
     "active_cloud":   "",                       # name of the selected external model
     "cloud_providers": [],                      # [{name, base_url, model, api_key}]
-    "memory_enabled": bool(OBSIDIAN_VAULT_PATH),
+    "memory_enabled": True,
     "memory_llm":     "chat",                   # who tidies memory: "chat" (same model) | "local" (Ollama)
     "proactive_enabled": True,                  # she may start a topic when idle
     "roleplay_enabled": False,                  # chat UI: role card vs. neutral assistant

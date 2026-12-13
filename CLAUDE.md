@@ -36,12 +36,13 @@
    - [x] Google Calendar、Gmail（`backend/tools/google.py`）：Google 官方遠端 MCP server 的 `v1self` 端點（不能寄信、刪行程），OAuth 桌面流程自己實作（PKCE + 本機回呼）。設定步驟 `docs/google-setup.md`；用戶端 ID／密碼在 `.env`，token 在 `data/google_token.json`
    - [x] 連網確認改為「私人資料 + 別人寫的內容 + 助理自己組的內容」三者同時成立才確認；記憶每輪自動帶入，另有 `memory__recall` 工具
    - 注意：撤銷 Google token 會撤銷同一帳號在同一用戶端上的**所有**授權，測試時不要隨手撤銷
-3. [ ] **記憶**（分支 `feat/memory`，計畫見 `docs/plan-phase3-memory.md`）：分層記憶，取代單純對聊天紀錄做 RAG。記憶全部共用，不分角色。
+3. [x] **記憶**（2026-12-14 完成，分支 `feat/memory` 待合併；計畫與實測見 `docs/plan-phase3-memory.md`）：分層記憶，取代單純對聊天紀錄做 RAG。記憶全部共用，不分角色。
    - 常駐摘要（使用者資料、進行中的事，每輪帶入）、關聯資料（人／課程／專案／檔案／期限之間的關係）、事件紀錄（搜尋＋`recall`）。
    - [x] 第 1 步：向量模型改用 bge-m3（開發期走使用者學校的 OpenAI 相容 API，`.env` 的 `EMBED_API_*`；正式版預設要換回本地模型），門檻 0.55。實測見計畫文件。舊記憶紀錄仍寫著「芙寧娜」，要一起整理。
    - [x] 第 2–3 步：`backend/memory/`（`store.py` 資料庫與來源規則、`sensitive.py` 機密／個資偵測、`index.py` 向量索引、`context.py` 每輪帶入的記憶）
    - [x] 第 4 步：`consolidate.py` 每輪回答後自動整理（防污染規則見 `docs/SECURITY.md`），結果存在助理訊息的 `meta.memory`；設定 `memory_llm`（預設跟聊天同一個模型）
    - [x] 第 5 步：`/memory` API（`backend/routes/memory.py`）、設定頁的記憶管理（`ui/src/components/MemorySection.tsx`）、回答下方的「已更新記憶」（`MemoryNote.tsx`）
+   - [x] 第 6 步：語音也改用新記憶；舊 Obsidian 記憶用 `scripts/migrate_memory.py` 搬進來後，刪掉舊的 `MemoryService` 和橋接。**搜尋 Obsidian 筆記庫的功能跟著拿掉**，之後要另外做成工具（要設計讀取權限）
 4. [ ] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大，記憶完成後做）：
    - 角色卡：資料格式、設定頁編輯器、保存多張並切換、預設角色「個人管家」；拿掉 `roleplay_enabled` 開關，提示詞改成「固定的安全規則 + 目前角色卡」。
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
@@ -95,7 +96,7 @@
 
 - LLM 走可切換 provider：目前預設 Ollama 本地推論（`qwen2.5:7b`），雲端 provider 留擴充點。
 - 模型只能用一般正規模型，不得使用任何標榜 "uncensored"、"abliterated"、移除安全機制的版本。
-- 長期記憶使用本地向量資料庫（ChromaDB），以 RAG 機制注入歷史對話。
+- 長期記憶是分層記憶（`backend/memory/`，SQLite `data/memory.db` + ChromaDB 向量索引），每輪回答後自動整理；詳見路線圖第 3 步和 `docs/plan-phase3-memory.md`。
 
 ### 視覺與情境感知
 

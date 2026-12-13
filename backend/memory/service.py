@@ -1,10 +1,8 @@
-"""The app's memory: layered store + vector index, with the old memory as a bridge.
+"""The app's memory: the layered store plus its vector index.
 
-Chat and voice both write with ``consolidate`` (backend/memory/consolidate.py);
-nothing is appended to the old Obsidian notes any more. Until the old memory
-is migrated (phase 3, step 6), ``context`` / ``recall`` still fall back to the
-old search while the new store is empty, so the assistant doesn't suddenly
-forget everything.
+Chat and voice read with ``context`` and write with ``consolidate``
+(backend/memory/consolidate.py); the ``recall`` tool searches deeper. The old
+Obsidian-notes memory was migrated with scripts/migrate_memory.py and removed.
 """
 
 from __future__ import annotations
@@ -21,27 +19,25 @@ from backend.services.embedding import EmbeddingError, make_embedder
 
 log = logging.getLogger(__name__)
 
-LEGACY_TITLE = "【相關記憶】"
 
 
 class LayeredMemory:
-    def __init__(self, store: MemoryStore | None, index: MemoryIndex | None = None, legacy=None) -> None:
+    def __init__(self, store: MemoryStore | None, index: MemoryIndex | None = None) -> None:
         self.store = store
         self.index = index
-        self.legacy = legacy
         self._sync_thread: threading.Thread | None = None
         self._sync_lock = threading.Lock()
         self._sync_again = False
         self._write_lock = threading.Lock()   # one consolidation at a time
 
     @classmethod
-    def create(cls, db_path, legacy=None) -> "LayeredMemory":
+    def create(cls, db_path) -> "LayeredMemory":
         """Open ``memory.db`` and the vector index; report problems loudly but keep chat working."""
         try:
             store = MemoryStore(db_path)
         except Exception as exc:
             print(f"Memory: 無法開啟記憶資料庫 {db_path}：{exc}（新的記憶功能停用）")
-            return cls(None, None, legacy)
+            return cls(None, None)
         index = None
         try:
             embedder = make_embedder()
@@ -52,16 +48,13 @@ class LayeredMemory:
             print(f"Memory: 向量搜尋停用：{exc}")
         except Exception as exc:
             print(f"Memory: 向量搜尋停用（{type(exc).__name__}: {exc}）")
-        return cls(store, index, legacy)
+        return cls(store, index)
 
     # ── state ───────────────────────────────────────────────────────
 
     @property
     def enabled(self) -> bool:
         return bool(runtime_config.get("memory_enabled"))
-
-    def _use_legacy(self) -> bool:
-        return self.store is None or self.store.is_empty()
 
     def sync_index_async(self) -> None:
         """Re-index in the background (startup, after writes). One run at a time;
@@ -96,9 +89,8 @@ class LayeredMemory:
         if not self.enabled:
             return MemoryContext()
         try:
-            if self._use_legacy():
-                text = self.legacy.query(query) if self.legacy is not None and query.strip() else ""
-                return MemoryContext(text=f"{LEGACY_TITLE}\n{text}" if text else "", private=bool(text))
+            if self.store is None:
+                return MemoryContext()
             return build_context(self.store, self.index, query)
         except Exception as exc:
             log.warning("memory context failed: %s", exc, exc_info=True)
@@ -107,8 +99,8 @@ class LayeredMemory:
 
     def recall(self, query: str) -> str:
         """Text for the recall tool ('' = nothing found). Raises on service errors."""
-        if self._use_legacy():
-            return self.legacy.query(query) if self.legacy is not None else ""
+        if self.store is None:
+            return ""
         try:
             return format_recall(self.store, self.index, query)
         except EmbeddingError as exc:

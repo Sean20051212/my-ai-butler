@@ -15,7 +15,6 @@ from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
 from backend.routes.ws import router as ws_router
 from backend.memory.service import LayeredMemory
-from backend.services.memory import MemoryService
 from backend.storage.conversations import ConversationStore
 from backend.tools.google import GoogleConnector
 from backend.tools.manager import ToolManager, builtin_servers
@@ -26,8 +25,8 @@ async def lifespan(app: FastAPI):
     # ── Startup ────────────────────────────────────────────────────────
     get_token()   # make sure data/auth_token exists before any window asks for it
     app.state.character = CharacterState()
-    # Layered memory; the old Obsidian/Chroma memory stays as a bridge until it is migrated.
-    app.state.memory    = LayeredMemory.create(MEMORY_DB_PATH, legacy=MemoryService())
+    # Layered memory (backend/memory/); see docs/plan-phase3-memory.md.
+    app.state.memory    = LayeredMemory.create(MEMORY_DB_PATH)
     app.state.memory.sync_index_async()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
     app.state.tools = ToolManager(builtin_servers(app.state.memory), MCP_SERVERS_PATH)

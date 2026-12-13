@@ -346,7 +346,7 @@ async def _stop(server: _Server, timeout: float = 10.0) -> None:
 
 
 def builtin_servers(memory=None) -> dict[str, Any]:
-    """The servers shipped with the app; *memory* (MemoryService) adds recall."""
+    """The servers shipped with the app; *memory* (LayeredMemory) adds recall."""
     from backend.tools.builtin import clock, files, web
     servers = {"files": files.server, "web": web.server, "clock": clock.server}
     if memory is not None:

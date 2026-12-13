@@ -52,6 +52,9 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+# memory migration progress (scripts/migrate_memory.py)
+data/memory_migration.json
+data/memory_migration.tmp
 
 # Audio cache (generated at runtime)
 cache/audio/*.wav

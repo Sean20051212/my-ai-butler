@@ -26,7 +26,7 @@ def test_lists_everything_with_status(client, store):
     body = client.get("/memory").json()
     assert [f["content"] for f in body["facts"]] == ["住在台北"]
     assert body["entities"][0]["name"] == "作業三" and body["episodes"][0]["entity_ids"] == [hw["id"]]
-    assert body["status"]["legacy_active"] is False and body["status"]["vector_search"] is None
+    assert body["status"]["vector_search"] is None and "legacy_active" not in body["status"]
 
 
 def test_edit_fact_and_flags(client, store):

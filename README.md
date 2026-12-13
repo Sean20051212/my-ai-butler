@@ -119,7 +119,8 @@ npm run dev
 | 角色扮演 | ⚙ 設定 → 角色扮演，開啟後會打開 Live2D 角色視窗 |
 | 讓助理讀寫檔案 | ⚙ 設定 → 連接的應用程式 → 加入資料夾（預設不能碰任何檔案） |
 | 網路搜尋 | 申請 [Brave Search API](https://brave.com/search/api/) key，填進 `.env` 的 `BRAVE_API_KEY` |
-| 長期記憶、語音輸入、螢幕感知（網頁、桌面） | `pip install -r requirements-optional.txt`；長期記憶還要在 `.env` 設 `OBSIDIAN_VAULT_PATH`（任何資料夾都可以） |
+| 語音輸入、螢幕感知（網頁、桌面） | `pip install -r requirements-optional.txt` |
+| 長期記憶 | 預設開啟，存在 `data/memory.db`；⚙ 設定 → 記憶可以查看、修改、暫停。向量搜尋預設用本機 Ollama 的 `nomic-embed-text`，也可以在 `.env` 設 `EMBED_API_*` 改用遠端模型 |
 
 ### 目前的限制（之後的「產品化」階段會處理）
 

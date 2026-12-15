@@ -36,7 +36,7 @@
    - [x] Google Calendar、Gmail（`backend/tools/google.py`）：Google 官方遠端 MCP server 的 `v1self` 端點（不能寄信、刪行程），OAuth 桌面流程自己實作（PKCE + 本機回呼）。設定步驟 `docs/google-setup.md`；用戶端 ID／密碼在 `.env`，token 在 `data/google_token.json`
    - [x] 連網確認改為「私人資料 + 別人寫的內容 + 助理自己組的內容」三者同時成立才確認；記憶每輪自動帶入，另有 `memory__recall` 工具
    - 注意：撤銷 Google token 會撤銷同一帳號在同一用戶端上的**所有**授權，測試時不要隨手撤銷
-3. [x] **記憶**（2026-12-14 完成，分支 `feat/memory` 待合併；計畫與實測見 `docs/plan-phase3-memory.md`）：分層記憶，取代單純對聊天紀錄做 RAG。記憶全部共用，不分角色。
+3. [x] **記憶**（2026-12-14 完成，2026-12-16 已合併；計畫與實測見 `docs/plan-phase3-memory.md`）：分層記憶，取代單純對聊天紀錄做 RAG。記憶全部共用，不分角色。
    - 常駐摘要（使用者資料、進行中的事，每輪帶入）、關聯資料（人／課程／專案／檔案／期限之間的關係）、事件紀錄（搜尋＋`recall`）。
    - [x] 第 1 步：向量模型改用 bge-m3（開發期走使用者學校的 OpenAI 相容 API，`.env` 的 `EMBED_API_*`；正式版預設要換回本地模型），門檻 0.55。實測見計畫文件。舊記憶紀錄仍寫著「芙寧娜」，要一起整理。
    - [x] 第 2–3 步：`backend/memory/`（`store.py` 資料庫與來源規則、`sensitive.py` 機密／個資偵測、`index.py` 向量索引、`context.py` 每輪帶入的記憶）

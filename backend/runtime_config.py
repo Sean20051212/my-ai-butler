@@ -33,6 +33,7 @@ _DEFAULTS = {
     "proactive_enabled": True,                  # she may start a topic when idle
     "roleplay_enabled": False,                  # chat UI: role card vs. neutral assistant
     "allowed_folders": [],                      # folders the file tools may read (none by default)
+    "active_persona": "default",                # id of the persona card in use (backend/persona/)
 }
 
 _settings = dict(_DEFAULTS)
@@ -141,7 +142,7 @@ def public_settings() -> dict:
 def update(patch: dict) -> dict:
     """Apply and persist a partial update of the top-level scalar keys."""
     allowed = ("llm_provider", "chat_model", "active_cloud", "memory_enabled", "memory_llm",
-               "proactive_enabled", "roleplay_enabled", "allowed_folders")
+               "proactive_enabled", "roleplay_enabled", "allowed_folders", "active_persona")
     if patch.get("memory_llm") is not None and patch["memory_llm"] not in MEMORY_LLM_CHOICES:
         raise ValueError(f"memory_llm 只能是 {' 或 '.join(MEMORY_LLM_CHOICES)}")
     if patch.get("allowed_folders") is not None:

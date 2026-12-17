@@ -4,17 +4,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.auth import TokenAuthMiddleware, get_token
-from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH, MEMORY_DB_PATH
+from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH, MEMORY_DB_PATH, PERSONAS_DIR
 from backend.confirmations import ConfirmationBroker
 from backend.models.character import CharacterState
 from backend.routes.chat import router as chat_router
 from backend.routes.conversations import router as conversations_router
 from backend.routes.google import router as google_router
 from backend.routes.memory import router as memory_router
+from backend.routes.personas import router as personas_router
 from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
 from backend.routes.ws import router as ws_router
 from backend.memory.service import LayeredMemory
+from backend.persona.store import PersonaStore
 from backend.storage.conversations import ConversationStore
 from backend.tools.google import GoogleConnector
 from backend.tools.manager import ToolManager, builtin_servers
@@ -29,6 +31,7 @@ async def lifespan(app: FastAPI):
     app.state.memory    = LayeredMemory.create(MEMORY_DB_PATH)
     app.state.memory.sync_index_async()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
+    app.state.personas = PersonaStore(PERSONAS_DIR)
     app.state.tools = ToolManager(builtin_servers(app.state.memory), MCP_SERVERS_PATH)
     app.state.confirmations = ConfirmationBroker()
     await app.state.tools.start()
@@ -66,3 +69,4 @@ app.include_router(conversations_router)
 app.include_router(tools_router)
 app.include_router(google_router)
 app.include_router(memory_router)
+app.include_router(personas_router)

@@ -19,6 +19,7 @@ def _temp_conversations_db(monkeypatch, tmp_path):
     import backend.app as app_mod
     monkeypatch.setattr(app_mod, "CONVERSATIONS_DB_PATH", tmp_path / "conversations.db")
     monkeypatch.setattr(app_mod, "MCP_SERVERS_PATH", tmp_path / "mcp_servers.json")
+    monkeypatch.setattr(app_mod, "PERSONAS_DIR", tmp_path / "personas")
 
 
 @pytest.fixture(autouse=True)

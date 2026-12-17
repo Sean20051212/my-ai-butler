@@ -215,7 +215,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
       await sendMessage(id, text, (event) => {
         if (!live()) return;
         if (event.type === 'error') failed = event.error;
-        else if (event.type !== 'user_message' && event.type !== 'done' && event.type !== 'emotion') {
+        else if (event.type !== 'user_message' && event.type !== 'done' && event.type !== 'voice') {
           setDraft((d) => ({ parts: applyEvent(d?.parts ?? [], event), error: '' }));
         }
       }, controller.signal);

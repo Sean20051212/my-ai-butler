@@ -3,10 +3,13 @@ import GoogleSection from './GoogleSection';
 import MemorySection from './MemorySection';
 import {
   ApiError,
+  activatePersona,
   addCloudProvider,
   deleteCloudProvider,
   getTools,
+  listPersonas,
   updateSettings,
+  type Persona,
   type Settings,
   type ToolsStatus,
 } from '../api';
@@ -33,10 +36,12 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
   const [showForm, setShowForm] = useState(false);
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [folderInput, setFolderInput] = useState('');
+  const [personas, setPersonas] = useState<{ personas: Persona[]; active_id: string } | null>(null);
 
   useEffect(() => { setLocalModel(settings?.chat_model ?? ''); }, [settings?.chat_model]);
   const loadTools = () => { getTools().then(setTools).catch(() => setTools(null)); };
   useEffect(loadTools, []);
+  useEffect(() => { listPersonas().then(setPersonas).catch(() => setPersonas(null)); }, []);
   const loaded = !!settings;
   useEffect(() => {
     if (focus === 'memory' && loaded) document.getElementById('memory-section')?.scrollIntoView({ block: 'start' });
@@ -55,14 +60,14 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
     }
   };
 
-  const toggleRoleplay = async (on: boolean) => {
-    await run(() => updateSettings({ roleplay_enabled: on }), on ? '已開啟角色扮演' : '已關閉角色扮演');
-    if (!inElectron) return;
+  const switchPersona = async (id: string) => {
     try {
-      if (on) await window.butler!.openPet();
-      else await window.butler!.closePet();
-    } catch {
-      /* window bridge unavailable; the setting itself is saved */
+      const card = await activatePersona(id);
+      setPersonas((p) => (p ? { ...p, active_id: card.id } : p));
+      onChange({ ...settings, active_persona: card.id });
+      setNote({ text: `已切換成「${card.name}」，下一句開始生效`, ok: true });
+    } catch (err) {
+      setNote({ text: errText(err), ok: false });
     }
   };
 
@@ -234,30 +239,31 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
         </section>
 
         <section className="card">
-          <h3>角色扮演</h3>
-          <p className="desc">關閉時是一般助理。開啟後會用角色設定說話，並打開 Live2D 角色視窗（語音、表情在角色視窗裡）。</p>
+          <h3>角色</h3>
+          <p className="desc">助理一律用目前的角色說話。角色只決定名字、個性和說話方式，安全規則和確認機制不受角色影響。編輯角色卡的功能下一步加入。</p>
           <div className="row">
-            <label htmlFor="roleplay">開啟角色扮演</label>
-            <input id="roleplay" type="checkbox" className="switch" checked={settings.roleplay_enabled}
-              onChange={(e) => toggleRoleplay(e.target.checked)} />
+            <label htmlFor="persona">目前的角色</label>
+            {personas ? (
+              <select id="persona" value={personas.active_id} onChange={(e) => switchPersona(e.target.value)}>
+                {personas.personas.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}{p.builtin ? '（預設）' : ''}</option>
+                ))}
+              </select>
+            ) : <span className="note">讀取不到角色卡</span>}
           </div>
-          {settings.roleplay_enabled && (
-            <>
-              <div className="row">
-                <span>角色視窗</span>
-                {inElectron ? (
-                  <button className="btn-secondary" onClick={() => (petOpen ? window.butler!.closePet() : window.butler!.openPet())}>
-                    {petOpen ? '關閉角色視窗' : '開啟角色視窗'}
-                  </button>
-                ) : <span className="note">只能在桌面程式裡開啟</span>}
-              </div>
-              <div className="row">
-                <label htmlFor="proactive">角色會主動找你聊天</label>
-                <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
-                  onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />
-              </div>
-            </>
-          )}
+          <div className="row">
+            <span>角色視窗（Live2D、語音）</span>
+            {inElectron ? (
+              <button className="btn-secondary" onClick={() => (petOpen ? window.butler!.closePet() : window.butler!.openPet())}>
+                {petOpen ? '關閉角色視窗' : '開啟角色視窗'}
+              </button>
+            ) : <span className="note">只能在桌面程式裡開啟</span>}
+          </div>
+          <div className="row">
+            <label htmlFor="proactive">角色視窗裡會主動找你聊天</label>
+            <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
+              onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />
+          </div>
         </section>
 
         <MemorySection settings={settings} onSettings={onChange} />

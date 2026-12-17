@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend import conversation as convo
 from backend.auth import TokenAuthMiddleware, get_token
 from backend.config import CONVERSATIONS_DB_PATH, MCP_SERVERS_PATH, MEMORY_DB_PATH, PERSONAS_DIR
 from backend.confirmations import ConfirmationBroker
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
     app.state.memory.sync_index_async()
     app.state.conversations = ConversationStore(CONVERSATIONS_DB_PATH)
     app.state.personas = PersonaStore(PERSONAS_DIR)
+    convo.persona_store = app.state.personas
     app.state.tools = ToolManager(builtin_servers(app.state.memory), MCP_SERVERS_PATH)
     app.state.confirmations = ConfirmationBroker()
     await app.state.tools.start()

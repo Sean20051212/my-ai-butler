@@ -44,7 +44,10 @@
    - [x] 第 5 步：`/memory` API（`backend/routes/memory.py`）、設定頁的記憶管理（`ui/src/components/MemorySection.tsx`）、回答下方的「已更新記憶」（`MemoryNote.tsx`）
    - [x] 第 6 步：語音也改用新記憶；舊 Obsidian 記憶用 `scripts/migrate_memory.py` 搬進來後，刪掉舊的 `MemoryService` 和橋接。**搜尋 Obsidian 筆記庫的功能跟著拿掉**，之後要另外做成工具（要設計讀取權限）
 4. [ ] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大，記憶完成後做）：
-   - 角色卡：資料格式、設定頁編輯器、保存多張並切換、預設角色「個人管家」；拿掉 `roleplay_enabled` 開關，提示詞改成「固定的安全規則 + 目前角色卡」。
+   - 計畫與實測見 `docs/plan-phase4-persona-voice.md`，分支 `feat/persona`。
+   - [x] 第 1 步：角色卡資料與 `/personas` API（`backend/persona/store.py`、`defaults.py` 預設「個人管家」）
+   - [x] 第 2 步：提示詞改成「固定規則 + 目前角色卡」、拿掉 `roleplay_enabled`（角色也能用工具）、隱藏語音區塊 `meta.voice`、語音路線改用角色卡；芙寧娜改成本機角色卡、文字從 repo 拿掉；角色數值（信任度等）拿掉
+   - [ ] 第 3 步之後：設定頁編輯器、角色小框、Live2D、語音合成、語音輸入
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。
@@ -61,7 +64,7 @@
 - `main.js` 啟動時開主視窗，載入 `ui/` 的 React app：`npm run dev` 時連 Vite dev server（`--dev-url`），否則載入 `ui/dist`（`npm run build:ui`，`start.bat` 會自動建置）。
 - 主視窗開 `contextIsolation` + `sandbox`，只透過 `preload.js` 的 `window.butler` 開關角色視窗。**不要**在主視窗開 `nodeIntegration`。舊的角色視窗、設定視窗仍是 `nodeIntegration`，之後再改。
 - 文字聊天走 `POST /conversations/{id}/messages`（SSE），事件格式定義在 `backend/chat_turn.py`，之後加思考循環時沿用並擴充（`thinking`／`tool_call`／`tool_result`）。語音和角色視窗仍走 `/ws`，兩邊的對話紀錄目前是分開的。
-- `roleplay_enabled`（`runtime_config`，預設關）決定聊天介面用 `get_assistant_system_prompt()` 還是芙寧娜角色卡。**路線圖第 4 步會拿掉這個開關**，改成一律使用目前的角色卡。
+- 助理一律用目前的角色卡說話（`backend/persona/`，設定 `active_persona`，卡片存在 `data/personas/`）。提示詞由 `backend/services/llm/prompts.py` 組成：固定規則 → 角色卡 → 回答格式，角色卡不能覆蓋固定規則。文字聊天的回答最後附隱藏的 `<voice emotion="…">口頭摘要</voice>`，`backend/persona/voice.py` 在串流時拆掉，存在助理訊息的 `meta.voice`，並送出 `voice` 事件；模型漏掉時退回唸第一句。語音路線（`/ws`）用同一張角色卡，但維持「`[情緒]` 一行口語」的格式、不開工具。
 - 測試會把對話資料庫和 `data/settings.json` 換成暫存檔（`tests/conftest.py`），新測試不要繞過。
 
 ---

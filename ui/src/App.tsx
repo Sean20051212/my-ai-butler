@@ -121,7 +121,7 @@ export default function App() {
               ))}
             </select>
           )}
-          {settings?.roleplay_enabled && window.butler && (
+          {window.butler && (
             <button
               className="btn-secondary"
               title="Live2D 角色視窗"

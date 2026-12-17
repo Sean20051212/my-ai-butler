@@ -18,7 +18,8 @@ from backend import runtime_config
 from backend.memory.consolidate import Turn
 from backend.memory.context import MemoryContext
 from backend.models.character import CharacterState
-from backend.services.llm import get_dynamic_system_prompt
+from backend.persona.defaults import DEFAULT_PERSONA
+from backend.services.llm.prompts import build_voice_prompt
 from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
 from backend.services.llm.providers.cloud_provider import CloudLLMProvider
 from backend.services.llm.providers.ollama_provider import OllamaProvider
@@ -42,6 +43,19 @@ def _build_llm():
 
 
 llm_provider = _build_llm()
+
+# The app's PersonaStore (backend/persona/store.py), set at startup.
+persona_store = None
+
+
+def active_persona() -> dict:
+    """The persona card in use; the built-in one when the store isn't there."""
+    if persona_store is not None:
+        try:
+            return persona_store.active()
+        except Exception as exc:  # a broken card must not break the chat
+            print(f"persona load error: {exc}")
+    return dict(DEFAULT_PERSONA)
 
 
 def memory_llm():
@@ -148,7 +162,10 @@ async def _prepare_messages(message: str, state, memory) -> tuple[list, bool]:
     """
     _refresh_vision_in_background(state)  # non-blocking; this turn uses cached vision
 
-    system_prompt = get_dynamic_system_prompt(state)
+    vision = getattr(state, "latest_vision", "")
+    seen = vision if vision and vision != CharacterState.latest_vision else ""
+    card = active_persona()
+    system_prompt = build_voice_prompt(card, seen)
     mem = await asyncio.to_thread(_memory_for_turn, memory, message, state)
     if mem.text:
         system_prompt += f"\n\n{mem.text}"
@@ -156,8 +173,7 @@ async def _prepare_messages(message: str, state, memory) -> tuple[list, bool]:
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(state.chat_history)
     messages.append({"role": "user", "content": message})
-    vision = getattr(state, "latest_vision", "")
-    untrusted = mem.untrusted or bool(vision and vision != CharacterState.latest_vision)
+    untrusted = mem.untrusted or bool(seen)
     return messages, untrusted
 
 
@@ -170,7 +186,7 @@ def remember_voice_turn(memory, message: str, reply: str, untrusted: bool) -> No
     if memory is None or not hasattr(memory, "consolidate") or not getattr(memory, "enabled", True):
         return
     turn = Turn(user_text=message, reply=reply, conversation_id=f"voice-{date.today().isoformat()}",
-                untrusted=untrusted)
+                untrusted=untrusted, persona=active_persona().get("name"))
     llm = memory_llm()
 
     def _write():

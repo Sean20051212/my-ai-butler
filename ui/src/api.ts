@@ -36,8 +36,9 @@ export interface Settings {
   /** Who tidies memory after each turn: the chat model, or the local Ollama model. */
   memory_llm: 'chat' | 'local';
   proactive_enabled: boolean;
-  roleplay_enabled: boolean;
   allowed_folders: string[];
+  /** Id of the persona card in use (switch with activatePersona). */
+  active_persona: string;
   web_search_configured: boolean;
 }
 
@@ -59,7 +60,7 @@ export interface ToolsStatus {
 /** Events streamed by POST /conversations/{id}/messages (see backend/chat_turn.py). */
 export type ChatEvent =
   | { type: 'user_message'; message: Message }
-  | { type: 'emotion'; emotion: string }
+  | { type: 'voice'; emotion: string; text: string; fallback?: boolean }
   | { type: 'token'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; call: ToolCallInfo }
@@ -193,7 +194,7 @@ export async function sendMessage(
 
 export const getSettings = () => request<Settings>('/settings');
 
-export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers' | 'web_search_configured'>>) =>
+export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers' | 'web_search_configured' | 'active_persona'>>) =>
   request<Settings>('/settings', { method: 'POST', body: JSON.stringify(patch) });
 
 export const addCloudProvider = (p: { name: string; base_url: string; model: string; api_key: string }) =>
@@ -332,3 +333,21 @@ export async function exportMemory(): Promise<Blob> {
   if (!resp.ok) throw new ApiError(await describe(resp));
   return resp.blob();
 }
+
+// ── persona cards (backend/routes/personas.py) ──────────────────────
+export interface Persona {
+  id: string;
+  name: string;
+  personality: string;
+  speaking_style: string;
+  examples: { user: string; reply: string }[];
+  appearance: { kind: 'none' | 'image' | 'live2d' };
+  builtin: boolean;
+  /** Built-in card only: the user changed it (「還原預設」 brings it back). */
+  modified?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export const listPersonas = () => request<{ personas: Persona[]; active_id: string }>('/personas');
+export const activatePersona = (id: string) => request<Persona>(`/personas/${id}/activate`, { method: 'POST' });

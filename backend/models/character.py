@@ -3,18 +3,17 @@ from dataclasses import dataclass, field
 
 @dataclass
 class CharacterState:
-    """Mutable runtime state for the Furina character."""
-    trust_level:   int  = 45
-    stress_level:  int  = 20
-    energy_level:  int  = 80
+    """Runtime state of the voice / desktop-pet conversation.
+
+    Who the assistant is comes from the active persona card (backend/persona/);
+    this only holds the current expression, the last screen glimpse and the
+    short voice history. (The old trust / stress / energy numbers were part of
+    the Furina role card and were removed in phase 4.)
+    """
     current_mood:  str  = "neutral"
     latest_vision: str  = "目前沒看到什麼特別的"
     chat_history:  list = field(default_factory=list)
     MAX_HISTORY:   int  = 6
-
-    # ------------------------------------------------------------------
-    # History management
-    # ------------------------------------------------------------------
 
     def add_to_history(self, user_msg: str, assistant_msg: str) -> None:
         self.chat_history.append({"role": "user",      "content": user_msg})
@@ -22,22 +21,5 @@ class CharacterState:
         while len(self.chat_history) > self.MAX_HISTORY:
             self.chat_history.pop(0)
 
-    # ------------------------------------------------------------------
-    # Emotion-driven state updates
-    # ------------------------------------------------------------------
-
     def apply_emotion(self, emotion: str) -> None:
         self.current_mood = emotion
-        if emotion in ("happy", "excited"):
-            self.trust_level  = min(100, self.trust_level  + 2)
-            self.stress_level = max(0,   self.stress_level - 3)
-            self.energy_level = max(0,   self.energy_level - 1)
-        elif emotion in ("angry", "sad"):
-            self.stress_level = min(100, self.stress_level + 5)
-            self.trust_level  = max(0,   self.trust_level  - 1)
-            self.energy_level = max(0,   self.energy_level - 2)
-        elif emotion == "shy":
-            self.trust_level  = min(100, self.trust_level  + 1)
-        else:
-            # neutral / surprised: gradual energy drain
-            self.energy_level = max(0, self.energy_level - 1)

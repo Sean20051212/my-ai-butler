@@ -39,10 +39,27 @@ export function loadLive2dRuntime(): Promise<void> {
         // The engine wants its render pipe registered before any renderer exists.
         const { PIXI } = window;
         if (PIXI?.live2d?.Live2DPlugin) PIXI.extensions.add(PIXI.live2d.Live2DPlugin);
+        // pixi-sound suspends its audio when the window loses focus and only
+        // resumes it while "auto pause" is on, but the engine switches auto
+        // pause off on its first speak(). Losing focus before the first reply
+        // then left every later reply silent until a restart. Replies should
+        // be heard while the user looks at another window anyway.
+        if (PIXI?.sound) PIXI.sound.disableAutoPause = true;
       });
     loading.catch(() => { loading = null; });
   }
   return loading;
+}
+
+/** Make sure pixi-sound's audio is running (it may have been suspended). */
+export async function resumeLive2dAudio(): Promise<void> {
+  const context = window.PIXI?.sound?.context;
+  if (!context) return;
+  if (context.paused) context.paused = false;   // pixi-sound's own flag (set on blur)
+  const ctx: AudioContext | undefined = context.audioContext;
+  if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+    try { await ctx.resume(); } catch (err) { console.warn('Live2D audio resume:', err); }
+  }
 }
 
 /** The model's expression for an emotion: same name, ignoring case and an "exp_" prefix. */

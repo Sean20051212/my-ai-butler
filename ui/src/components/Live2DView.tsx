@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchLive2dModel } from '../api';
-import { expressionFor, loadLive2dRuntime } from '../live2d';
+import { expressionFor, loadLive2dRuntime, resumeLive2dAudio } from '../live2d';
 import { setSpeaker, type Speaker } from '../speech';
 
 /** Upper-body framing, as in the pet window: zoom relative to "whole model fits",
@@ -74,7 +74,11 @@ export default function Live2DView({ personaId, settingsName, emotion }: Props) 
       // Replies read aloud play through the model, so its mouth moves (lip sync).
       speaker = {
         // resetExpression: false keeps the reply's emotion on the face while talking.
-        play: (url) => { model.speak(url, { volume: 1, resetExpression: false }); },
+        play: (url) => {
+          void resumeLive2dAudio()
+            .then(() => model.speak(url, { volume: 1, resetExpression: false }))
+            .catch((err: Error) => console.warn('Live2D speak:', err));
+        },
         stop: () => { try { model.stopSpeaking(); } catch { /* not speaking */ } },
       };
       setSpeaker(speaker);

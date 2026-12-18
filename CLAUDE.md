@@ -48,7 +48,8 @@
    - [x] 第 1 步：角色卡資料與 `/personas` API（`backend/persona/store.py`、`defaults.py` 預設「個人管家」）
    - [x] 第 2 步：提示詞改成「固定規則 + 目前角色卡」、拿掉 `roleplay_enabled`（角色也能用工具）、隱藏語音區塊 `meta.voice`、語音路線改用角色卡；芙寧娜改成本機角色卡、文字從 repo 拿掉；角色數值（信任度等）拿掉
    - [x] 第 3 步：設定頁角色卡編輯器（`ui/src/components/PersonaSection.tsx`）、外觀圖片上傳（平常＋六種情緒，看檔頭驗證格式）
-   - [ ] 第 4 步之後：角色小框、Live2D、語音合成、語音輸入
+   - [x] 第 4 步：主視窗右上角角色小框（`ui/src/components/PersonaPanel.tsx`，依回答情緒換圖、可收起、彈出桌寵）
+   - [ ] 第 5 步之後：Live2D 小框、語音合成、語音輸入
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。

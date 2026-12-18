@@ -10,12 +10,19 @@ import {
   type Settings,
 } from './api';
 import ChatView from './components/ChatView';
+import PersonaPanel from './components/PersonaPanel';
 import SettingsPage from './components/SettingsPage';
 import Sidebar from './components/Sidebar';
 
 type View = 'chat' | 'settings';
 
 const errText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
+
+// Whether the character box is collapsed: a per-window convenience, so a
+// missing or blocked localStorage just means "shown".
+const PANEL_KEY = 'butler.personaPanel.collapsed';
+const readCollapsed = () => { try { return localStorage.getItem(PANEL_KEY) === '1'; } catch { return false; } };
+const saveCollapsed = (v: boolean) => { try { localStorage.setItem(PANEL_KEY, v ? '1' : '0'); } catch { /* ignore */ } };
 
 export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -26,6 +33,12 @@ export default function App() {
   const [petOpen, setPetOpen] = useState(false);
   // Section to scroll to when the settings page opens (e.g. from 「管理記憶」).
   const [focus, setFocus] = useState<'memory' | null>(null);
+  // Character box (top right): the latest reply's emotion, collapsed or not,
+  // and whether the active card has an appearance to show at all.
+  const [mood, setMood] = useState<{ emotion: string; at: number } | null>(null);
+  const [panelCollapsed, setPanelCollapsed] = useState(readCollapsed);
+  const [panelAvailable, setPanelAvailable] = useState(false);
+  const collapsePanel = (v: boolean) => { setPanelCollapsed(v); saveCollapsed(v); };
 
   const loadSettings = useCallback(async () => {
     try {
@@ -105,7 +118,7 @@ export default function App() {
         onDelete={onDelete}
         onOpenSettings={() => { setFocus(null); setView('settings'); }}
       />
-      <main className="main">
+      <main className={view === 'chat' && panelAvailable && !panelCollapsed ? 'main has-persona' : 'main'}>
         <div className="topbar">
           <div className="topbar-title">{view === 'settings' ? '設定' : active?.title ?? '新對話'}</div>
           {settings && (
@@ -121,12 +134,8 @@ export default function App() {
               ))}
             </select>
           )}
-          {window.butler && (
-            <button
-              className="btn-secondary"
-              title="Live2D 角色視窗"
-              onClick={() => (petOpen ? window.butler!.closePet() : window.butler!.openPet())}
-            >{petOpen ? '收起角色' : '顯示角色'}</button>
+          {view === 'chat' && panelAvailable && panelCollapsed && (
+            <button className="btn-secondary" title="顯示右上角的角色" onClick={() => collapsePanel(false)}>顯示角色</button>
           )}
         </div>
         {error && (
@@ -135,9 +144,17 @@ export default function App() {
             <button className="btn-secondary" onClick={retry}>重試</button>
           </div>
         )}
+        {/* Mounted again on every return from settings, so card edits show up. */}
+        {view === 'chat' && settings && (
+          <div hidden={panelCollapsed}>
+            <PersonaPanel personaId={settings.active_persona} mood={mood} petOpen={petOpen}
+              onCollapse={() => collapsePanel(true)} onAvailable={setPanelAvailable} />
+          </div>
+        )}
         {view === 'chat' ? (
           <ChatView conversationId={activeId} onCreated={onCreated} onActivity={refresh}
-            onOpenMemory={() => { setFocus('memory'); setView('settings'); }} />
+            onOpenMemory={() => { setFocus('memory'); setView('settings'); }}
+            onVoice={(v) => setMood({ emotion: v.emotion, at: Date.now() })} />
         ) : (
           <SettingsPage settings={settings} onChange={setSettings} petOpen={petOpen} focus={focus} />
         )}

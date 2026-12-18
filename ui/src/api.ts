@@ -359,6 +359,7 @@ export interface Persona {
 }
 
 export const listPersonas = () => request<{ personas: Persona[]; active_id: string }>('/personas');
+export const getPersona = (id: string) => request<Persona>(`/personas/${id}`);
 export const activatePersona = (id: string) => request<Persona>(`/personas/${id}/activate`, { method: 'POST' });
 export const createPersona = (fields: PersonaFields) =>
   request<Persona>('/personas', { method: 'POST', body: JSON.stringify(fields) });

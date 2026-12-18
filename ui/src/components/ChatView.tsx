@@ -20,6 +20,8 @@ interface Props {
   /** Something changed that affects the list (title, ordering). */
   onActivity: () => void;
   onOpenMemory?: () => void;
+  /** A reply's hidden voice block arrived (emotion for the character box). */
+  onVoice?: (voice: { emotion: string; text: string }) => void;
 }
 
 type Block =
@@ -116,7 +118,7 @@ function applyEvent(parts: Part[], event: ChatEvent): Part[] {
 const MEMORY_POLL_MS = 1500;
 const MEMORY_POLL_MAX = 40;
 
-export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory }: Props) {
+export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory, onVoice }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -215,7 +217,8 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
       await sendMessage(id, text, (event) => {
         if (!live()) return;
         if (event.type === 'error') failed = event.error;
-        else if (event.type !== 'user_message' && event.type !== 'done' && event.type !== 'voice') {
+        else if (event.type === 'voice') onVoice?.(event);
+        else if (event.type !== 'user_message' && event.type !== 'done') {
           setDraft((d) => ({ parts: applyEvent(d?.parts ?? [], event), error: '' }));
         }
       }, controller.signal);

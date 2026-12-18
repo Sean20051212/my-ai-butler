@@ -139,7 +139,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 
 /* ── main ───────────────────────────────────────────────────────── */
 
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 
 .topbar {
   display: flex;
@@ -493,3 +493,21 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .persona-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .persona-slot-actions { display: flex; gap: 8px; }
 @media (max-width: 520px) { .persona-example { grid-template-columns: 1fr; } }
+
+/* ── character box, top right of the chat (PersonaPanel) ────────── */
+.persona-panel {
+  position: absolute; top: 60px; right: 16px; z-index: 5; width: 168px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); overflow: hidden;
+}
+.persona-panel-box { height: 188px; display: grid; place-items: center; padding: 6px; text-align: center; }
+.persona-panel-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.persona-panel-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--border); }
+.persona-panel-name { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The messages leave room for the box; narrow windows get a smaller box. */
+.main.has-persona .messages { padding-right: 200px; }
+@media (max-width: 1000px) {
+  .persona-panel { width: 112px; }
+  .persona-panel-box { height: 120px; }
+  .main.has-persona .messages { padding-right: 140px; }
+}

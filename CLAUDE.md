@@ -43,7 +43,7 @@
    - [x] 第 4 步：`consolidate.py` 每輪回答後自動整理（防污染規則見 `docs/SECURITY.md`），結果存在助理訊息的 `meta.memory`；設定 `memory_llm`（預設跟聊天同一個模型）
    - [x] 第 5 步：`/memory` API（`backend/routes/memory.py`）、設定頁的記憶管理（`ui/src/components/MemorySection.tsx`）、回答下方的「已更新記憶」（`MemoryNote.tsx`）
    - [x] 第 6 步：語音也改用新記憶；舊 Obsidian 記憶用 `scripts/migrate_memory.py` 搬進來後，刪掉舊的 `MemoryService` 和橋接。**搜尋 Obsidian 筆記庫的功能跟著拿掉**，之後要另外做成工具（要設計讀取權限）
-4. [ ] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大，記憶完成後做）：
+4. [x] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大；2026-12-18 完成、實機驗收通過並合併）：
    - 計畫與實測見 `docs/plan-phase4-persona-voice.md`，分支 `feat/persona`。
    - [x] 第 1 步：角色卡資料與 `/personas` API（`backend/persona/store.py`、`defaults.py` 預設「個人管家」）
    - [x] 第 2 步：提示詞改成「固定規則 + 目前角色卡」、拿掉 `roleplay_enabled`（角色也能用工具）、隱藏語音區塊 `meta.voice`、語音路線改用角色卡；芙寧娜改成本機角色卡、文字從 repo 拿掉；角色數值（信任度等）拿掉
@@ -52,7 +52,7 @@
    - [x] 第 5 步：Live2D 小框（角色卡上傳模型 zip，`backend/persona/live2d.py` 解壓檢查、`GET /personas/{id}/live2d/{path}` 提供檔案；`ui/src/components/Live2DView.tsx` 依情緒換表情）
    - [x] 第 6 步：主視窗語音合成（設定 `tts_enabled`、`POST /tts`（`backend/routes/tts.py`）、`ui/src/speech.ts` 一句一句合成播放，Live2D 用 `model.speak` 對嘴）
    - [x] 第 7 步：主視窗語音輸入（🎤 一句、🎧 免持；`ui/src/voiceInput.ts` 能量偵測，`POST /stt`（`backend/routes/stt.py`）和桌寵共用 whisper；朗讀中插話要開 `voice_barge_in`）
-   - [ ] 第 8 步：文件與驗收（含 Electron 實機）。文件已更新（2026-12-18）；實機已確認 Live2D 小框、麥克風、朗讀，並修好「視窗失焦後角色不出聲」；對嘴、表情、免持、彈出桌寵待確認（清單見計畫文件第 8 步）
+   - [x] 第 8 步：文件與驗收（2026-12-18）：README、STATUS、CHANGELOG 更新；Electron 實機驗收全部通過（Live2D 小框、對嘴、表情、朗讀、🎤／🎧、彈出桌寵），實機時修好「視窗失焦後角色不出聲」
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。

@@ -26,6 +26,7 @@ class SettingsPatch(BaseModel):
     memory_llm: str | None = None          # "chat" (same model as chat) | "local" (Ollama)
     proactive_enabled: bool | None = None  # she may start a topic when idle
     allowed_folders: list[str] | None = None  # folders the file tools may access
+    tts_enabled: bool | None = None        # main window reads replies aloud (POST /tts)
 
 
 class CloudProviderIn(BaseModel):

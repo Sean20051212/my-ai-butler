@@ -36,6 +36,8 @@ export interface Settings {
   /** Who tidies memory after each turn: the chat model, or the local Ollama model. */
   memory_llm: 'chat' | 'local';
   proactive_enabled: boolean;
+  /** Read each reply's spoken summary aloud in the main window (POST /tts). */
+  tts_enabled: boolean;
   allowed_folders: string[];
   /** Id of the persona card in use (switch with activatePersona). */
   active_persona: string;
@@ -452,4 +454,24 @@ export async function fetchLive2dModel(id: string, settingsName: string): Promis
   settings.url = `persona/${settingsName}`;
   const expressions = (refs.Expressions ?? []).map((e: any) => String(e.Name ?? ''));
   return { settings, urls, textures: refs.Textures, expressions };
+}
+
+// ── speech (backend/routes/tts.py) ──────────────────────────────────
+
+/** WAV audio for one sentence, or null when there is nothing to say. */
+export async function synthesizeSpeech(text: string, signal?: AbortSignal): Promise<Blob | null> {
+  let resp: Response;
+  try {
+    resp = await authFetch(`${API_BASE}/tts`, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    throw new ApiError(OFFLINE);
+  }
+  if (resp.status === 204) return null;
+  if (!resp.ok) throw new ApiError(await describe(resp));
+  return resp.blob();
 }

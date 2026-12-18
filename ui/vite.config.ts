@@ -16,6 +16,8 @@ function csp(apiBase: string): Plugin {
     // pictures, Live2D model files: the engine reads those with XHR / fetch)
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
+    // blob: only for speech the app fetched with the token (POST /tts)
+    "media-src blob:",
     `connect-src ${api.origin} ${ws} blob:`,
     "object-src 'none'",
     "base-uri 'none'",

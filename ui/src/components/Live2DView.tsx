@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchLive2dModel } from '../api';
 import { expressionFor, loadLive2dRuntime } from '../live2d';
+import { setSpeaker, type Speaker } from '../speech';
 
 /** Upper-body framing, as in the pet window: zoom relative to "whole model fits",
  *  and where the model's centre sits in the box (0..1). */
@@ -29,6 +30,7 @@ export default function Live2DView({ personaId, settingsName, emotion }: Props) 
     let urls: string[] = [];
     let textures: string[] = [];
     let observer: ResizeObserver | null = null;
+    let speaker: Speaker | null = null;
     setStatus('loading');
 
     (async () => {
@@ -69,6 +71,13 @@ export default function Live2DView({ personaId, settingsName, emotion }: Props) 
       observer = new ResizeObserver(frame);
       observer.observe(host);
       modelRef.current = { model, expressions: loaded.expressions };
+      // Replies read aloud play through the model, so its mouth moves (lip sync).
+      speaker = {
+        // resetExpression: false keeps the reply's emotion on the face while talking.
+        play: (url) => { model.speak(url, { volume: 1, resetExpression: false }); },
+        stop: () => { try { model.stopSpeaking(); } catch { /* not speaking */ } },
+      };
+      setSpeaker(speaker);
       setStatus('ready');
     })().catch((err: Error) => {
       if (!cancelled) {
@@ -80,6 +89,10 @@ export default function Live2DView({ personaId, settingsName, emotion }: Props) 
     return () => {
       cancelled = true;
       modelRef.current = null;
+      if (speaker) {
+        speaker.stop();
+        setSpeaker(null);           // later sentences play without the model
+      }
       observer?.disconnect();
       try { app?.destroy({ removeView: true }, { children: true, texture: true, textureSource: true }); } catch { /* half-initialised */ }
       for (const url of textures) {

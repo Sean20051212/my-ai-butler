@@ -236,6 +236,12 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
             ) : <span className="note">只能在桌面程式裡開啟</span>}
           </div>
           <div className="row">
+            <label htmlFor="tts">語音合成：回答完成後唸一兩句口頭摘要（短回答整句唸）</label>
+            <input id="tts" type="checkbox" className="switch" checked={settings.tts_enabled}
+              onChange={(e) => run(() => updateSettings({ tts_enabled: e.target.checked }), '已更新')} />
+          </div>
+          <p className="desc">目前用本機的語音服務（start.bat 會一起啟動）。Live2D 角色會跟著對嘴；送出新訊息會停止朗讀。</p>
+          <div className="row">
             <label htmlFor="proactive">角色視窗裡會主動找你聊天</label>
             <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
               onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />

@@ -13,6 +13,7 @@ import ChatView from './components/ChatView';
 import PersonaPanel from './components/PersonaPanel';
 import SettingsPage from './components/SettingsPage';
 import Sidebar from './components/Sidebar';
+import { speak, stopSpeech } from './speech';
 
 type View = 'chat' | 'settings';
 
@@ -39,6 +40,21 @@ export default function App() {
   const [panelCollapsed, setPanelCollapsed] = useState(readCollapsed);
   const [panelAvailable, setPanelAvailable] = useState(false);
   const collapsePanel = (v: boolean) => { setPanelCollapsed(v); saveCollapsed(v); };
+  // A short message in the corner (e.g. the speech service isn't running).
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(''), 8000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  // Reading replies aloud: stop as soon as it is switched off.
+  const ttsOn = settings?.tts_enabled ?? false;
+  useEffect(() => { if (!ttsOn) stopSpeech(); }, [ttsOn]);
+  const onVoice = (v: { emotion: string; text: string }) => {
+    setMood({ emotion: v.emotion, at: Date.now() });
+    if (ttsOn && v.text) speak(v.text, (msg) => setNotice(`語音：${msg}`));
+  };
 
   const loadSettings = useCallback(async () => {
     try {
@@ -154,10 +170,11 @@ export default function App() {
         {view === 'chat' ? (
           <ChatView conversationId={activeId} onCreated={onCreated} onActivity={refresh}
             onOpenMemory={() => { setFocus('memory'); setView('settings'); }}
-            onVoice={(v) => setMood({ emotion: v.emotion, at: Date.now() })} />
+            onVoice={onVoice} />
         ) : (
           <SettingsPage settings={settings} onChange={setSettings} petOpen={petOpen} focus={focus} />
         )}
+        {notice && <div className="toast" role="status" onClick={() => setNotice('')}>{notice}</div>}
       </main>
     </div>
   );

@@ -517,3 +517,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   .main.has-persona .messages { padding-right: 140px; }
 }
 .persona-model-name { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast {
+  position: absolute; right: 16px; bottom: 96px; z-index: 20; max-width: 360px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); padding: 10px 12px; font-size: 13px; cursor: pointer;
+}

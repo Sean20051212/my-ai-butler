@@ -12,6 +12,7 @@ import {
 } from '../api';
 import AssistantBlock, { type Part } from './AssistantBlock';
 import Composer from './Composer';
+import { stopSpeech } from '../speech';
 
 interface Props {
   conversationId: string | null;
@@ -125,6 +126,9 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
+  // Latest handler, so a reply streamed from an older `send` still reaches it.
+  const onVoiceRef = useRef(onVoice);
+  onVoiceRef.current = onVoice;
   const createdHereRef = useRef<string | null>(null);
   const activeIdRef = useRef<string | null>(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -152,6 +156,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
     }
     viewRef.current += 1;
     abortRef.current?.abort();
+    stopSpeech();
     setDraft(null);
     setPendingUser(null);
     setBusy(false);
@@ -162,7 +167,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   }, [conversationId, reload]);
 
   // Stop streaming when the view goes away.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { abortRef.current?.abort(); stopSpeech(); }, []);
 
   // 「整理記憶中…」: poll until the background write replaces the marker.
   const pollCount = useRef(0);
@@ -194,6 +199,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   };
 
   const send = useCallback(async (text: string) => {
+    stopSpeech();                       // the user is talking: stop reading the last reply
     setBusy(true);
     setLoadError('');
     stickToBottom.current = true;
@@ -217,7 +223,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
       await sendMessage(id, text, (event) => {
         if (!live()) return;
         if (event.type === 'error') failed = event.error;
-        else if (event.type === 'voice') onVoice?.(event);
+        else if (event.type === 'voice') onVoiceRef.current?.(event);
         else if (event.type !== 'user_message' && event.type !== 'done') {
           setDraft((d) => ({ parts: applyEvent(d?.parts ?? [], event), error: '' }));
         }

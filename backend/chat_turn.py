@@ -7,15 +7,18 @@ the contract with the UI and are designed to grow into the agent loop later
 (``thinking`` / ``tool_call`` / ``tool_result`` will join them):
 
     {"type": "user_message", "message": {...}}     the stored user message
-    {"type": "emotion", "emotion": "happy"}        roleplay mode only
     {"type": "token", "text": "..."}               a piece of the reply
+    {"type": "voice", "emotion": ..., "text": ...} what to say aloud and the
+                                                   expression (also meta.voice)
     {"type": "done", "message": {...}}             the stored assistant message
     {"type": "error", "error": "..."}              the turn failed
 
-In assistant mode (roleplay off) with tools available, the turn runs the agent
-loop instead (backend/agent.py), which adds ``thinking`` / ``tool_call`` /
-``tool_result`` events. Roleplay stays plain chat for now: the role card is
-written for a companion that "can only chat".
+The assistant always speaks as the active persona card (backend/persona/);
+the prompt is fixed rules + card + output format (services/llm/prompts.py).
+The model ends its answer with a hidden ``<voice>`` block, removed from the
+tokens here (backend/persona/voice.py). With tools available the turn runs
+the agent loop instead (backend/agent.py), which adds ``thinking`` /
+``tool_call`` / ``tool_result`` events.
 
 If the consumer goes away mid-reply (the user pressed stop), whatever was
 generated so far is still saved, so the conversation shows what was seen.
@@ -26,13 +29,12 @@ from __future__ import annotations
 import asyncio
 
 from backend import conversation as convo
-from backend import runtime_config
 from backend.agent import AgentTurn
 from backend.memory.consolidate import Turn
 from backend.memory.context import MemoryContext
-from backend.services.llm import get_assistant_system_prompt, get_dynamic_system_prompt
+from backend.persona.voice import VoiceSplitter, voice_for
 from backend.services.llm.base import BaseLLMProvider
-from backend.services.llm.parsing import parse_emotion_tag, try_resolve_emotion_prefix
+from backend.services.llm.prompts import build_chat_prompt
 from backend.storage.conversations import (
     DEFAULT_TITLE,
     ConversationNotFound,
@@ -107,27 +109,6 @@ def _memory_context(memory, history: list[dict]) -> MemoryContext:
         return MemoryContext()
 
 
-async def _strip_emotion(tokens, found: list):
-    """Drop a leading ``[emotion]`` tag from a token stream; report it in *found*."""
-    buffer, resolved = "", False
-    async for token in tokens:
-        if resolved:
-            yield token
-            continue
-        buffer += token
-        outcome = try_resolve_emotion_prefix(buffer)
-        if outcome is not None:
-            resolved = True
-            found.append(outcome[0])
-            if outcome[1]:
-                yield outcome[1]
-    if not resolved:
-        emotion, rest = parse_emotion_tag(buffer)
-        found.append(emotion)
-        if rest:
-            yield rest
-
-
 def _supports_tools(llm) -> bool:
     impl = getattr(type(llm), "chat_events", None)
     return impl is not None and impl is not BaseLLMProvider.chat_events
@@ -149,16 +130,12 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
         store.rename(conversation_id, _auto_title(text))
     yield {"type": "user_message", "message": user_msg}
 
-    roleplay = bool(runtime_config.get("roleplay_enabled"))
     history = store.messages(conversation_id, limit=HISTORY_LIMIT)
 
     llm = convo.llm_provider
-    use_agent = (not roleplay and tools is not None and bool(tools.tools())
-                 and _supports_tools(llm))
-    if roleplay:
-        system_prompt = get_dynamic_system_prompt(state)
-    else:
-        system_prompt = get_assistant_system_prompt(tools_enabled=use_agent)
+    card = convo.active_persona()
+    use_agent = tools is not None and bool(tools.tools()) and _supports_tools(llm)
+    system_prompt = build_chat_prompt(card, tools_enabled=use_agent)
     # Memories go into every turn (the memory tool can dig deeper).
     mem = await asyncio.to_thread(_memory_context, memory, history)
     if mem.text:
@@ -177,7 +154,7 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
                 yield event
             if turn.final_message:
                 _remember(memory, store, conversation_id, user_msg, turn.final_message,
-                          untrusted=turn.untrusted_seen)
+                          untrusted=turn.untrusted_seen, persona=card.get("name"))
         except Exception as exc:
             turn.save_partial()
             yield {"type": "error", "error": f"{type(exc).__name__}: {exc}"}
@@ -187,33 +164,30 @@ async def stream_reply(store: ConversationStore, conversation_id: str, text: str
 
     parts: list[str] = []
     saved = False           # the assistant reply (full or partial) is stored
-    emotion_sent = False
-    emotion_found: list[str] = []
+    splitter = VoiceSplitter()
     try:
-        tokens = convo.llm_provider.chat_stream(messages)
-        if roleplay:
-            tokens = _strip_emotion(tokens, emotion_found)
-        async for token in tokens:
-            if emotion_found and not emotion_sent:
-                # Emit the emotion once, right before the first piece of text.
-                emotion_sent = True
-                yield {"type": "emotion", "emotion": emotion_found[0]}
-            piece = _clean(token)
-            if not piece:
-                continue
-            parts.append(piece)
-            yield {"type": "token", "text": piece}
+        async for token in convo.llm_provider.chat_stream(messages):
+            piece = splitter.feed(_clean(token))
+            if piece:
+                parts.append(piece)
+                yield {"type": "token", "text": piece}
+        tail = splitter.finish()
+        if tail:
+            parts.append(tail)
+            yield {"type": "token", "text": tail}
 
         reply = "".join(parts).strip()
         if not reply:
             yield {"type": "error", "error": "模型沒有回傳任何內容。"}
             saved = True
             return
-        assistant_msg = store.add_message(conversation_id, "assistant", reply)
+        voice = voice_for(splitter, reply)
+        assistant_msg = store.add_message(conversation_id, "assistant", reply, meta={"voice": voice})
         saved = True
+        yield {"type": "voice", **voice}
         yield {"type": "done", "message": assistant_msg}
         _remember(memory, store, conversation_id, user_msg, assistant_msg,
-                  untrusted=mem.untrusted)
+                  untrusted=mem.untrusted, persona=card.get("name"))
     except Exception as exc:
         if not saved:
             _save_partial(store, conversation_id, parts)
@@ -246,7 +220,7 @@ def _tools_used(store: ConversationStore, conversation_id: str, after_id: int) -
 
 
 def _remember(memory, store: ConversationStore, conversation_id: str, user_msg: dict,
-              reply_msg: dict, *, untrusted: bool) -> None:
+              reply_msg: dict, *, untrusted: bool, persona: str | None = None) -> None:
     """Tidy this exchange into long-term memory, off the request path.
 
     The changes are stored on the reply's ``meta["memory"]`` so the chat can
@@ -258,7 +232,7 @@ def _remember(memory, store: ConversationStore, conversation_id: str, user_msg: 
     turn = Turn(user_text=user_msg["content"], reply=reply_msg["content"],
                 conversation_id=conversation_id, user_message_id=user_msg["id"],
                 tools_used=_tools_used(store, conversation_id, user_msg["id"]),
-                untrusted=untrusted)   # persona: set once persona cards exist (phase 4)
+                untrusted=untrusted, persona=persona)
     if not getattr(memory, "enabled", True):
         return
     llm = convo.memory_llm()

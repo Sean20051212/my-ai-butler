@@ -25,8 +25,9 @@ class SettingsPatch(BaseModel):
     memory_enabled: bool | None = None
     memory_llm: str | None = None          # "chat" (same model as chat) | "local" (Ollama)
     proactive_enabled: bool | None = None  # she may start a topic when idle
-    roleplay_enabled: bool | None = None   # chat UI uses the role card instead of the assistant prompt
     allowed_folders: list[str] | None = None  # folders the file tools may access
+    tts_enabled: bool | None = None        # main window reads replies aloud (POST /tts)
+    voice_barge_in: bool | None = None     # hands-free voice input may talk over a reply
 
 
 class CloudProviderIn(BaseModel):

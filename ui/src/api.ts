@@ -36,8 +36,13 @@ export interface Settings {
   /** Who tidies memory after each turn: the chat model, or the local Ollama model. */
   memory_llm: 'chat' | 'local';
   proactive_enabled: boolean;
-  roleplay_enabled: boolean;
+  /** Read each reply's spoken summary aloud in the main window (POST /tts). */
+  tts_enabled: boolean;
+  /** Hands-free voice input may talk over a reply being read (for headphones). */
+  voice_barge_in: boolean;
   allowed_folders: string[];
+  /** Id of the persona card in use (switch with activatePersona). */
+  active_persona: string;
   web_search_configured: boolean;
 }
 
@@ -59,7 +64,7 @@ export interface ToolsStatus {
 /** Events streamed by POST /conversations/{id}/messages (see backend/chat_turn.py). */
 export type ChatEvent =
   | { type: 'user_message'; message: Message }
-  | { type: 'emotion'; emotion: string }
+  | { type: 'voice'; emotion: string; text: string; fallback?: boolean }
   | { type: 'token'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; call: ToolCallInfo }
@@ -193,7 +198,7 @@ export async function sendMessage(
 
 export const getSettings = () => request<Settings>('/settings');
 
-export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers' | 'web_search_configured'>>) =>
+export const updateSettings = (patch: Partial<Omit<Settings, 'cloud_providers' | 'web_search_configured' | 'active_persona'>>) =>
   request<Settings>('/settings', { method: 'POST', body: JSON.stringify(patch) });
 
 export const addCloudProvider = (p: { name: string; base_url: string; model: string; api_key: string }) =>
@@ -331,4 +336,152 @@ export async function exportMemory(): Promise<Blob> {
   }
   if (!resp.ok) throw new ApiError(await describe(resp));
   return resp.blob();
+}
+
+// ── persona cards (backend/routes/personas.py) ──────────────────────
+export type AppearanceKind = 'none' | 'image' | 'live2d';
+export const EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'surprised', 'shy'] as const;
+export type ImageSlot = 'default' | (typeof EMOTIONS)[number];
+
+/** The editable fields of a card. */
+export type PersonaFields = Pick<Persona, 'name' | 'personality' | 'speaking_style' | 'examples'> & {
+  appearance: { kind: AppearanceKind };
+};
+
+export interface Persona {
+  id: string;
+  name: string;
+  personality: string;
+  speaking_style: string;
+  examples: { user: string; reply: string }[];
+  appearance: {
+    kind: AppearanceKind;
+    images?: Partial<Record<ImageSlot, string>>;
+    /** The uploaded Live2D model's settings file (xxx.model3.json), if any. */
+    live2d?: string;
+  };
+  builtin: boolean;
+  /** Built-in card only: the user changed it (「還原預設」 brings it back). */
+  modified?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export const listPersonas = () => request<{ personas: Persona[]; active_id: string }>('/personas');
+export const getPersona = (id: string) => request<Persona>(`/personas/${id}`);
+export const activatePersona = (id: string) => request<Persona>(`/personas/${id}/activate`, { method: 'POST' });
+export const createPersona = (fields: PersonaFields) =>
+  request<Persona>('/personas', { method: 'POST', body: JSON.stringify(fields) });
+export const updatePersona = (id: string, fields: Partial<PersonaFields>) =>
+  request<Persona>(`/personas/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+export const deletePersona = (id: string) => request<void>(`/personas/${id}`, { method: 'DELETE' });
+export const duplicatePersona = (id: string) => request<Persona>(`/personas/${id}/duplicate`, { method: 'POST' });
+export const resetDefaultPersona = () => request<Persona>('/personas/default/reset', { method: 'POST' });
+export const uploadPersonaImage = (id: string, slot: ImageSlot, file: File) =>
+  request<Persona>(`/personas/${id}/images/${slot}`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+export const deletePersonaImage = (id: string, slot: ImageSlot) =>
+  request<Persona>(`/personas/${id}/images/${slot}`, { method: 'DELETE' });
+
+/** A persona picture as an object URL (the backend needs the token, so <img src> can't load it directly).
+ *  The caller revokes it with URL.revokeObjectURL when done. */
+export async function personaImageUrl(id: string, slot: ImageSlot): Promise<string> {
+  const resp = await authFetch(`${API_BASE}/personas/${id}/images/${slot}`);
+  if (!resp.ok) throw new ApiError(`讀取圖片失敗（${resp.status}）`);
+  return URL.createObjectURL(await resp.blob());
+}
+
+export const uploadPersonaLive2d = (id: string, file: File) =>
+  request<Persona>(`/personas/${id}/live2d`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+export const deletePersonaLive2d = (id: string) =>
+  request<Persona>(`/personas/${id}/live2d`, { method: 'DELETE' });
+
+/** A Live2D model ready for the engine: its settings JSON with every file it
+ *  points at swapped for an object URL (the backend needs the token, so the
+ *  engine can't load the files by itself). Revoke `urls` when done. */
+export interface LoadedModel {
+  settings: Record<string, any>;
+  urls: string[];
+  /** The texture object URLs (PixiJS needs to be told they are images). */
+  textures: string[];
+  expressions: string[];
+}
+
+export async function fetchLive2dModel(id: string, settingsName: string): Promise<LoadedModel> {
+  const base = `${API_BASE}/personas/${id}/live2d/`;
+  const get = async (rel: string) => {
+    let resp: Response;
+    try {
+      resp = await authFetch(base + rel.split('/').map(encodeURIComponent).join('/'));
+    } catch {
+      throw new ApiError(OFFLINE);
+    }
+    if (!resp.ok) throw new ApiError(`讀取模型檔案失敗（${resp.status}）：${rel}`);
+    return resp;
+  };
+  const settings = await (await get(settingsName)).json();
+  const refs = settings?.FileReferences;
+  if (!refs || typeof refs.Moc !== 'string' || !Array.isArray(refs.Textures)) {
+    throw new ApiError('模型設定檔格式不對');
+  }
+  const urls: string[] = [];
+  const blob = async (rel: string) => {
+    const url = URL.createObjectURL(await (await get(rel)).blob());
+    urls.push(url);
+    return url;
+  };
+  const optional = async (rel: unknown) => (typeof rel === 'string' ? blob(rel) : undefined);
+  try {
+    const motions = refs.Motions && typeof refs.Motions === 'object' ? refs.Motions : {};
+    const [moc, textures, physics, pose, displayInfo, userData] = await Promise.all([
+      blob(refs.Moc),
+      Promise.all(refs.Textures.map((t: string) => blob(t))),
+      optional(refs.Physics), optional(refs.Pose), optional(refs.DisplayInfo), optional(refs.UserData),
+      Promise.all((refs.Expressions ?? []).map(async (e: any) => { e.File = await blob(e.File); })),
+      Promise.all(Object.values(motions).flatMap((group: any) => (Array.isArray(group) ? group : []).map(
+        async (m: any) => { m.File = await blob(m.File); delete m.Sound; }))),
+    ]);
+    Object.assign(refs, { Moc: moc, Textures: textures });
+    for (const [key, url] of Object.entries({ Physics: physics, Pose: pose, DisplayInfo: displayInfo, UserData: userData })) {
+      if (url) refs[key] = url;
+    }
+  } catch (err) {
+    urls.forEach((u) => URL.revokeObjectURL(u));
+    throw err;
+  }
+  // Every file is an absolute object URL now; this only names the model.
+  settings.url = `persona/${settingsName}`;
+  const expressions = (refs.Expressions ?? []).map((e: any) => String(e.Name ?? ''));
+  return { settings, urls, textures: refs.Textures, expressions };
+}
+
+// ── speech (backend/routes/tts.py) ──────────────────────────────────
+
+/** WAV audio for one sentence, or null when there is nothing to say. */
+export async function synthesizeSpeech(text: string, signal?: AbortSignal): Promise<Blob | null> {
+  let resp: Response;
+  try {
+    resp = await authFetch(`${API_BASE}/tts`, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    throw new ApiError(OFFLINE);
+  }
+  if (resp.status === 204) return null;
+  if (!resp.ok) throw new ApiError(await describe(resp));
+  return resp.blob();
+}
+
+/** Text of one recorded utterance (WAV); "" when nothing was said. */
+export async function transcribeSpeech(wav: Blob): Promise<string> {
+  const body = await request<{ text: string }>('/stt', {
+    method: 'POST', body: wav, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  return body.text;
 }

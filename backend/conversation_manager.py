@@ -474,9 +474,6 @@ class ConversationManager:
     def _draw_idle_delay(self) -> float:
         lo, hi = IDLE_DELAY_RANGE
         delay = self._rng.uniform(lo, hi) * (1 + self._unanswered)
-        energy = getattr(self._state, "energy_level", 100)
-        if isinstance(energy, (int, float)) and energy < 30:
-            delay *= 2  # tired: talks less
         return delay
 
     def _proactive_probability(self) -> float:

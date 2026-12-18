@@ -4,6 +4,7 @@ import {
   answerConfirmation,
   createConversation,
   getMessages,
+  transcribeSpeech,
   sendMessage,
   type ChatEvent,
   type Conversation,
@@ -12,6 +13,8 @@ import {
 } from '../api';
 import AssistantBlock, { type Part } from './AssistantBlock';
 import Composer from './Composer';
+import { isSpeaking, stopSpeech } from '../speech';
+import { Mic, micSupported, type MicState } from '../voiceInput';
 
 interface Props {
   conversationId: string | null;
@@ -20,6 +23,10 @@ interface Props {
   /** Something changed that affects the list (title, ordering). */
   onActivity: () => void;
   onOpenMemory?: () => void;
+  /** A reply's hidden voice block arrived (emotion for the character box). */
+  onVoice?: (voice: { emotion: string; text: string }) => void;
+  /** Hands-free voice input may talk over a reply being read (setting voice_barge_in). */
+  voiceBargeIn?: boolean;
 }
 
 type Block =
@@ -116,13 +123,16 @@ function applyEvent(parts: Part[], event: ChatEvent): Part[] {
 const MEMORY_POLL_MS = 1500;
 const MEMORY_POLL_MAX = 40;
 
-export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory }: Props) {
+export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory, onVoice, voiceBargeIn = false }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
+  // Latest handler, so a reply streamed from an older `send` still reaches it.
+  const onVoiceRef = useRef(onVoice);
+  onVoiceRef.current = onVoice;
   const createdHereRef = useRef<string | null>(null);
   const activeIdRef = useRef<string | null>(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -150,6 +160,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
     }
     viewRef.current += 1;
     abortRef.current?.abort();
+    stopSpeech();
     setDraft(null);
     setPendingUser(null);
     setBusy(false);
@@ -160,7 +171,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   }, [conversationId, reload]);
 
   // Stop streaming when the view goes away.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { abortRef.current?.abort(); stopSpeech(); }, []);
 
   // 「整理記憶中…」: poll until the background write replaces the marker.
   const pollCount = useRef(0);
@@ -192,6 +203,7 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   };
 
   const send = useCallback(async (text: string) => {
+    stopSpeech();                       // the user is talking: stop reading the last reply
     setBusy(true);
     setLoadError('');
     stickToBottom.current = true;
@@ -215,7 +227,8 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
       await sendMessage(id, text, (event) => {
         if (!live()) return;
         if (event.type === 'error') failed = event.error;
-        else if (event.type !== 'user_message' && event.type !== 'done' && event.type !== 'emotion') {
+        else if (event.type === 'voice') onVoiceRef.current?.(event);
+        else if (event.type !== 'user_message' && event.type !== 'done') {
           setDraft((d) => ({ parts: applyEvent(d?.parts ?? [], event), error: '' }));
         }
       }, controller.signal);
@@ -236,6 +249,65 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
   }, [conversationId, onCreated, onActivity, reload]);
 
   const stop = () => abortRef.current?.abort();
+
+  // ── voice input (ui/src/voiceInput.ts → POST /stt → an ordinary message) ──
+  const [micState, setMicState] = useState<MicState>('off');
+  const [micMode, setMicMode] = useState<'once' | 'handsFree' | null>(null);
+  const [transcribing, setTranscribing] = useState(0);
+  const [micNote, setMicNote] = useState('');
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const sendRef = useRef(send);
+  sendRef.current = send;
+
+  const onUtterance = useCallback(async (wav: Blob) => {
+    setTranscribing((n) => n + 1);
+    try {
+      const text = (await transcribeSpeech(wav)).trim();
+      if (!text) { setMicNote('沒聽清楚，再說一次'); return; }
+      // Talking while a reply is still being written: stop it first (like 停止).
+      if (busyRef.current) {
+        abortRef.current?.abort();
+        const until = Date.now() + 5000;
+        while (busyRef.current && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      }
+      sendRef.current(text);
+    } catch (err) {
+      setMicNote(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setTranscribing((n) => n - 1);
+    }
+  }, []);
+
+  const micRef = useRef<Mic | null>(null);
+  if (!micRef.current) {
+    micRef.current = new Mic({
+      onState: (s) => { setMicState(s); if (s === 'off') setMicMode(null); },
+      onSpeechStart: () => stopSpeech(),           // the user talks: stop reading the reply
+      onUtterance: (wav) => { void onUtterance(wav); },
+      onNotice: setMicNote,
+    });
+  }
+  useEffect(() => { micRef.current?.setOptions({ bargeIn: voiceBargeIn }); }, [voiceBargeIn]);
+  useEffect(() => () => micRef.current?.stop(), []);
+  useEffect(() => {
+    if (!micNote) return;
+    const t = window.setTimeout(() => setMicNote(''), 6000);
+    return () => window.clearTimeout(t);
+  }, [micNote]);
+
+  const toggleMic = (mode: 'once' | 'handsFree') => {
+    const mic = micRef.current!;
+    if (mic.active) {
+      const wasMode = micMode;
+      mic.stop(true);                              // keep what was said so far
+      if (wasMode === mode) return;
+    }
+    stopSpeech();
+    setMicNote('');
+    setMicMode(mode);
+    void mic.start({ handsFree: mode === 'handsFree', bargeIn: voiceBargeIn, isPlaying: isSpeaking });
+  };
 
   const onConfirm = async (callId: string, approve: boolean) => {
     const cid = activeIdRef.current;
@@ -281,7 +353,11 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
           </div>
         )}
       </div>
-      <Composer busy={busy} onSend={send} onStop={stop} />
+      <Composer busy={busy} onSend={send} onStop={stop}
+        voice={micSupported() ? {
+          state: micState, mode: micMode, transcribing: transcribing > 0, note: micNote,
+          onMic: () => toggleMic('once'), onHandsFree: () => toggleMic('handsFree'),
+        } : undefined} />
     </>
   );
 }

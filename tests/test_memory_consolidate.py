@@ -292,7 +292,7 @@ class ChatAndMemoryLLM(FakeLLM):
 
 def test_chat_turn_writes_memory_and_notes_it_on_the_reply(store, tmp_path, monkeypatch):
     monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
-    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", False)
+    monkeypatch.setattr(convo_mod, "persona_store", None)
     llm = ChatAndMemoryLLM(HOMEWORK)
     monkeypatch.setattr(convo_mod, "llm_provider", llm)
     mem = LayeredMemory(store, None)
@@ -341,7 +341,7 @@ def test_v1_database_is_migrated(tmp_path):
 
 def test_nothing_new_clears_the_pending_marker(store, tmp_path, monkeypatch):
     monkeypatch.setitem(runtime_config._settings, "memory_enabled", True)
-    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", False)
+    monkeypatch.setattr(convo_mod, "persona_store", None)
     monkeypatch.setattr(convo_mod, "llm_provider", ChatAndMemoryLLM({"episode": ""}))
     chats = ConversationStore(tmp_path / "chats.db")
     c = chats.create()
@@ -351,7 +351,8 @@ def test_nothing_new_clears_the_pending_marker(store, tmp_path, monkeypatch):
                                               LayeredMemory(store, None))]
 
     asyncio.run(run())
-    assert chats.messages(c["id"])[-1]["meta"] == {"memory": None}
+    meta = chats.messages(c["id"])[-1]["meta"]
+    assert meta["memory"] is None and meta["voice"]["text"]
     chats.close()
 
 

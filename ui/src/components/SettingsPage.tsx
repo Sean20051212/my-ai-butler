@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import GoogleSection from './GoogleSection';
 import MemorySection from './MemorySection';
+import PersonaSection from './PersonaSection';
 import {
   ApiError,
   addCloudProvider,
@@ -52,17 +53,6 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
       setNote({ text: okText, ok: true });
     } catch (err) {
       setNote({ text: errText(err), ok: false });
-    }
-  };
-
-  const toggleRoleplay = async (on: boolean) => {
-    await run(() => updateSettings({ roleplay_enabled: on }), on ? '已開啟角色扮演' : '已關閉角色扮演');
-    if (!inElectron) return;
-    try {
-      if (on) await window.butler!.openPet();
-      else await window.butler!.closePet();
-    } catch {
-      /* window bridge unavailable; the setting itself is saved */
     }
   };
 
@@ -234,30 +224,34 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
         </section>
 
         <section className="card">
-          <h3>角色扮演</h3>
-          <p className="desc">關閉時是一般助理。開啟後會用角色設定說話，並打開 Live2D 角色視窗（語音、表情在角色視窗裡）。</p>
+          <h3>角色</h3>
+          <p className="desc">助理一律用「使用中」的角色說話，可以保存多張角色卡。角色只決定名字、個性、說話方式和外觀；安全規則和確認機制不受角色影響。記憶所有角色共用。</p>
+          <PersonaSection onActiveChange={(id) => onChange({ ...settings, active_persona: id })} />
           <div className="row">
-            <label htmlFor="roleplay">開啟角色扮演</label>
-            <input id="roleplay" type="checkbox" className="switch" checked={settings.roleplay_enabled}
-              onChange={(e) => toggleRoleplay(e.target.checked)} />
+            <span>角色視窗（Live2D、語音）</span>
+            {inElectron ? (
+              <button className="btn-secondary" onClick={() => (petOpen ? window.butler!.closePet() : window.butler!.openPet())}>
+                {petOpen ? '關閉角色視窗' : '開啟角色視窗'}
+              </button>
+            ) : <span className="note">只能在桌面程式裡開啟</span>}
           </div>
-          {settings.roleplay_enabled && (
-            <>
-              <div className="row">
-                <span>角色視窗</span>
-                {inElectron ? (
-                  <button className="btn-secondary" onClick={() => (petOpen ? window.butler!.closePet() : window.butler!.openPet())}>
-                    {petOpen ? '關閉角色視窗' : '開啟角色視窗'}
-                  </button>
-                ) : <span className="note">只能在桌面程式裡開啟</span>}
-              </div>
-              <div className="row">
-                <label htmlFor="proactive">角色會主動找你聊天</label>
-                <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
-                  onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />
-              </div>
-            </>
-          )}
+          <div className="row">
+            <label htmlFor="tts">語音合成：回答完成後唸一兩句口頭摘要（短回答整句唸）</label>
+            <input id="tts" type="checkbox" className="switch" checked={settings.tts_enabled}
+              onChange={(e) => run(() => updateSettings({ tts_enabled: e.target.checked }), '已更新')} />
+          </div>
+          <p className="desc">目前用本機的語音服務（start.bat 會一起啟動）。Live2D 角色會跟著對嘴；送出新訊息會停止朗讀。</p>
+          <div className="row">
+            <label htmlFor="barge">免持對話時，可以在朗讀中直接插話（請戴耳機，不然喇叭的聲音會被當成你在說話）</label>
+            <input id="barge" type="checkbox" className="switch" checked={settings.voice_barge_in}
+              onChange={(e) => run(() => updateSettings({ voice_barge_in: e.target.checked }), '已更新')} />
+          </div>
+          <p className="desc">語音輸入在聊天輸入框旁邊：🎤 講一句就送出，🎧 免持對話會一直聽。辨識在這台電腦上進行（faster-whisper），錄音不會存檔。</p>
+          <div className="row">
+            <label htmlFor="proactive">角色視窗裡會主動找你聊天</label>
+            <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
+              onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />
+          </div>
         </section>
 
         <MemorySection settings={settings} onSettings={onChange} />

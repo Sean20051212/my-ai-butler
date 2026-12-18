@@ -80,7 +80,7 @@ def store(tmp_path):
 
 @pytest.fixture(autouse=True)
 def assistant_mode(monkeypatch):
-    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", False)
+    monkeypatch.setattr(convo_mod, "persona_store", None)     # built-in persona
     written.clear()
 
 
@@ -111,7 +111,7 @@ def types(events):
 def test_answers_directly_without_tools(store, monkeypatch):
     llm = ScriptedLLM([[StreamEvent("reasoning", "想一下"), text("你好")]])
     cid, events = asyncio.run(_turn(store, llm, monkeypatch))
-    assert types(events) == ["user_message", "thinking", "token", "done"]
+    assert types(events) == ["user_message", "thinking", "token", "voice", "done"]
     assert "使用工具" in llm.calls[0][0][0]["content"]          # tool-aware prompt
     assert llm.calls[0][1] is True                               # tools were offered
 
@@ -122,7 +122,7 @@ def test_tool_round_trip_is_streamed_and_stored(store, monkeypatch):
         [text("貓是哺乳類")],
     ])
     cid, events = asyncio.run(_turn(store, llm, monkeypatch))
-    assert types(events) == ["user_message", "token", "tool_call", "tool_result", "token", "done"]
+    assert types(events) == ["user_message", "token", "tool_call", "tool_result", "token", "voice", "done"]
     call = events[2]["call"]
     assert call["server"] == "demo" and call["tool"] == "lookup"
     assert call["arguments"] == {"q": "貓"} and call["needs_confirmation"] is False
@@ -184,7 +184,7 @@ def test_approved_confirmation_runs_the_tool(store, monkeypatch):
     broker = ConfirmationBroker()
     llm = ScriptedLLM([[tool("demo__save", {"text": "筆記"})], [text("存好了")]])
     _, events = asyncio.run(_turn(store, llm, monkeypatch, confirm=broker, answer=True))
-    assert types(events) == ["user_message", "tool_call", "confirm_request", "tool_result", "token", "done"]
+    assert types(events) == ["user_message", "tool_call", "confirm_request", "tool_result", "token", "voice", "done"]
     req = events[2]
     assert req["arguments"] == {"text": "筆記"} and req["tool"] == "save" and req["description"]
     assert written == ["筆記"] and events[3]["ok"] is True
@@ -275,7 +275,7 @@ def test_api_confirmation_round_trip(monkeypatch, tmp_path):
         t.join(timeout=10)
     assert target.read_text(encoding="utf-8") == "買牛奶"
     assert [e["type"] for e in events] == ["user_message", "tool_call", "confirm_request",
-                                           "tool_result", "token", "done"]
+                                           "tool_result", "token", "voice", "done"]
 
 
 def test_stop_during_a_round_keeps_visible_text(store, monkeypatch):
@@ -308,16 +308,26 @@ def test_model_error_mid_loop(store, monkeypatch):
     assert events[-1]["type"] == "error" and "連線中斷" in events[-1]["error"]
 
 
-def test_roleplay_mode_does_not_use_tools(store, monkeypatch):
-    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", True)
+def test_voice_block_is_stripped_from_the_final_answer(store, monkeypatch):
+    llm = ScriptedLLM([[tool("clock__now", {})],
+                       [text("現在下午三點。"), text('<voice emotion="happy">三點囉</voice>')]])
+    cid, events = asyncio.run(_turn(store, llm, monkeypatch))
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "現在下午三點。"
+    final = events[-1]["message"]
+    assert final["content"] == "現在下午三點。"
+    assert final["meta"]["voice"] == {"emotion": "happy", "text": "三點囉"}
+    assert "<voice emotion=" in llm.calls[0][0][0]["content"]     # the format is asked for
 
-    class PlainOnly(ScriptedLLM):
-        async def chat_stream(self, messages):
-            yield "[happy]嗨"
 
-    llm = PlainOnly([])
+def test_tools_work_with_any_persona(store, monkeypatch, tmp_path):
+    from backend.persona.store import PersonaStore
+    personas = PersonaStore(tmp_path / "personas")
+    card = personas.create({"name": "芙芙"})
+    monkeypatch.setitem(runtime_config._settings, "active_persona", card["id"])
+    monkeypatch.setattr(convo_mod, "persona_store", personas)
+    llm = ScriptedLLM([[tool("clock__now", {})], [text("好")]])
     _, events = asyncio.run(_turn(store, llm, monkeypatch))
-    assert llm.calls == [] and types(events) == ["user_message", "emotion", "token", "done"]
+    assert "tool_call" in types(events) and "你是「芙芙」" in llm.calls[0][0][0]["content"]
 
 
 def test_api_runs_agent_with_builtin_tools(monkeypatch):
@@ -327,7 +337,7 @@ def test_api_runs_agent_with_builtin_tools(monkeypatch):
         cid = client.post("/conversations").json()["id"]
         with client.stream("POST", f"/conversations/{cid}/messages", json={"content": "幾點"}) as resp:
             events = [json.loads(l[6:]) for l in resp.iter_lines() if l.startswith("data: ")]
-    assert types(events) == ["user_message", "tool_call", "tool_result", "token", "done"]
+    assert types(events) == ["user_message", "tool_call", "tool_result", "token", "voice", "done"]
     assert "星期" in events[2]["summary"]
 
 
@@ -517,7 +527,6 @@ def test_recall_respects_the_memory_switch(store, monkeypatch):
 
 
 def test_plain_chat_still_gets_memories(store, monkeypatch):
-    monkeypatch.setitem(runtime_config._settings, "roleplay_enabled", True)
     monkeypatch.setattr(convo_mod, "llm_provider", RecordingChatLLM())
     c = store.create()
 

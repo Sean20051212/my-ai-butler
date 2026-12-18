@@ -12,13 +12,16 @@ consistent conversation, and reloading shows what really happened.
 Events yielded (on top of chat_turn's user_message / error):
 
     {"type": "thinking", "text": "..."}       the model's reasoning, streamed
-    {"type": "token", "text": "..."}          visible reply text, streamed
+    {"type": "token", "text": "..."}          visible reply text, streamed (the
+                                              hidden <voice> block is removed)
     {"type": "tool_call", "call": {...}}      a tool is about to run (or be confirmed)
     {"type": "confirm_request", "id", "name", "arguments"}
                                               waiting for the user's yes/no
                                               (answer: POST /conversations/{id}/confirm)
     {"type": "tool_result", "id", "ok", "summary", "truncated"}
-    {"type": "done", "message": {...}}        the stored final answer
+    {"type": "voice", "emotion", "text"}      what to say aloud / the expression
+                                              (backend/persona/voice.py), before done
+    {"type": "done", "message": {...}}        the stored final answer (meta.voice)
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from collections.abc import Callable
 from urllib.parse import unquote
 
 from backend.confirmations import ConfirmationBroker
+from backend.persona.voice import VoiceSplitter, voice_for
 from backend.storage.conversations import ConversationStore
 from backend.tools.manager import ToolManager
 
@@ -88,6 +92,7 @@ class AgentTurn:
         self.clean = clean
         self.confirm = confirm
         self.round_text: list[str] = []     # visible text of the round in progress
+        self.round_voice: VoiceSplitter = VoiceSplitter()
         # What the conversation already holds decides when going online needs
         # the user's OK (see ToolManager.confirmation_reason):
         #   private_data_seen — the user's files, mail, … (or *private_context*:
@@ -164,7 +169,10 @@ class AgentTurn:
                 if not text:
                     yield {"type": "error", "error": "模型沒有回傳任何內容。"}
                     return
-                self.final_message = self.store.add_message(self.cid, "assistant", text)
+                voice = voice_for(self.round_voice, text)
+                self.final_message = self.store.add_message(self.cid, "assistant", text,
+                                                            meta={"voice": voice})
+                yield {"type": "voice", **voice}
                 yield {"type": "done", "message": self.final_message}
                 return
 
@@ -182,6 +190,7 @@ class AgentTurn:
     async def _round(self, schemas, think):
         """One model call, as UI events plus a private {"type": "_calls"} at the end."""
         self.round_text = []
+        self.round_voice = splitter = VoiceSplitter()
         calls = []
         async for ev in self.llm.chat_events(self.messages, tools=schemas, think=think):
             if ev.kind == "reasoning":
@@ -189,12 +198,16 @@ class AgentTurn:
                 if piece:
                     yield {"type": "thinking", "text": piece}
             elif ev.kind == "text":
-                piece = self.clean(ev.data)
+                piece = splitter.feed(self.clean(ev.data))
                 if piece:
                     self.round_text.append(piece)
                     yield {"type": "token", "text": piece}
             elif ev.kind == "tool_calls":
                 calls = ev.data
+        tail = splitter.finish()
+        if tail:
+            self.round_text.append(tail)
+            yield {"type": "token", "text": tail}
         yield {"type": "_calls", "calls": calls}
 
     async def _run_call(self, call):

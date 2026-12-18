@@ -52,6 +52,8 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+# 角色卡（使用者自己寫的，含本機私用角色；backend/persona/）
+data/personas/
 # memory migration progress (scripts/migrate_memory.py)
 data/memory_migration.json
 data/memory_migration.tmp
@@ -74,6 +76,7 @@ logs/
 temp/
 tmp/
 *.tmp
+*.tsbuildinfo
 output/
 
 # 作業系統 / IDE

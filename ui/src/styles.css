@@ -139,7 +139,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 
 /* ── main ───────────────────────────────────────────────────────── */
 
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 
 .topbar {
   display: flex;
@@ -472,3 +472,62 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   flex: 1; min-width: 200px; font: inherit; color: var(--text); background: var(--bg);
   border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px;
 }
+
+/* ── persona cards (PersonaSection) ─────────────────────────────── */
+.badge.ok { border-color: var(--ok); color: var(--ok); }
+.link-btn.danger { color: var(--danger); }
+.persona-list { margin-bottom: 10px; }
+.persona-editor { border-top: 1px solid var(--border); padding-top: 10px; }
+.persona-editor h4 { margin: 0; font-size: 15px; }
+.persona-editor label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.persona-editor label input, .persona-editor label textarea, .persona-editor label select { color: var(--text); }
+.persona-editor textarea { resize: vertical; font: inherit; }
+.persona-examples { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.persona-example { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.persona-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.persona-slot { display: grid; justify-items: center; gap: 4px; font-size: 12px; }
+.persona-thumb {
+  width: 88px; height: 88px; border: 1px solid var(--border); border-radius: var(--radius);
+  display: grid; place-items: center; overflow: hidden; color: var(--muted); background: var(--panel);
+}
+.persona-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.persona-slot-actions { display: flex; gap: 8px; }
+@media (max-width: 520px) { .persona-example { grid-template-columns: 1fr; } }
+
+/* ── character box, top right of the chat (PersonaPanel) ────────── */
+.persona-panel {
+  position: absolute; top: 60px; right: 16px; z-index: 5; width: 168px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); overflow: hidden;
+}
+.persona-panel-box { height: 188px; display: grid; place-items: center; padding: 6px; text-align: center; }
+.persona-panel-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.persona-panel-box.live2d { padding: 0; height: 220px; }
+.live2d-view { position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; }
+.live2d-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.live2d-view .note { padding: 6px; }
+.live2d-view .note.error { color: var(--danger); }
+.persona-panel-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--border); }
+.persona-panel-name { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The messages leave room for the box; narrow windows get a smaller box. */
+.main.has-persona .messages { padding-right: 200px; }
+@media (max-width: 1000px) {
+  .persona-panel { width: 112px; }
+  .persona-panel-box, .persona-panel-box.live2d { height: 120px; }
+  .main.has-persona .messages { padding-right: 140px; }
+}
+.persona-model-name { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast {
+  position: absolute; right: 16px; bottom: 96px; z-index: 20; max-width: 360px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); padding: 10px 12px; font-size: 13px; cursor: pointer;
+}
+.mic-btn {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
+  background: transparent; cursor: pointer; font-size: 16px; line-height: 1; align-self: flex-end;
+}
+.mic-btn:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.mic-btn.on { border-color: var(--accent); background: rgba(45, 125, 230, 0.15); }
+.mic-btn.hearing { animation: mic-pulse 1s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 5px rgba(45, 125, 230, 0.25); } }
+.composer-hint.voice { color: var(--accent); }

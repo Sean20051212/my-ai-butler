@@ -43,8 +43,16 @@
    - [x] 第 4 步：`consolidate.py` 每輪回答後自動整理（防污染規則見 `docs/SECURITY.md`），結果存在助理訊息的 `meta.memory`；設定 `memory_llm`（預設跟聊天同一個模型）
    - [x] 第 5 步：`/memory` API（`backend/routes/memory.py`）、設定頁的記憶管理（`ui/src/components/MemorySection.tsx`）、回答下方的「已更新記憶」（`MemoryNote.tsx`）
    - [x] 第 6 步：語音也改用新記憶；舊 Obsidian 記憶用 `scripts/migrate_memory.py` 搬進來後，刪掉舊的 `MemoryService` 和橋接。**搜尋 Obsidian 筆記庫的功能跟著拿掉**，之後要另外做成工具（要設計讀取權限）
-4. [ ] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大，記憶完成後做）：
-   - 角色卡：資料格式、設定頁編輯器、保存多張並切換、預設角色「個人管家」；拿掉 `roleplay_enabled` 開關，提示詞改成「固定的安全規則 + 目前角色卡」。
+4. [x] **角色與語音**（2026-12-13 從原本第 5 步提前並擴大；2026-12-18 完成、實機驗收通過並合併）：
+   - 計畫與實測見 `docs/plan-phase4-persona-voice.md`，分支 `feat/persona`。
+   - [x] 第 1 步：角色卡資料與 `/personas` API（`backend/persona/store.py`、`defaults.py` 預設「個人管家」）
+   - [x] 第 2 步：提示詞改成「固定規則 + 目前角色卡」、拿掉 `roleplay_enabled`（角色也能用工具）、隱藏語音區塊 `meta.voice`、語音路線改用角色卡；芙寧娜改成本機角色卡、文字從 repo 拿掉；角色數值（信任度等）拿掉
+   - [x] 第 3 步：設定頁角色卡編輯器（`ui/src/components/PersonaSection.tsx`）、外觀圖片上傳（平常＋六種情緒，看檔頭驗證格式）
+   - [x] 第 4 步：主視窗右上角角色小框（`ui/src/components/PersonaPanel.tsx`，依回答情緒換圖、可收起、彈出桌寵）
+   - [x] 第 5 步：Live2D 小框（角色卡上傳模型 zip，`backend/persona/live2d.py` 解壓檢查、`GET /personas/{id}/live2d/{path}` 提供檔案；`ui/src/components/Live2DView.tsx` 依情緒換表情）
+   - [x] 第 6 步：主視窗語音合成（設定 `tts_enabled`、`POST /tts`（`backend/routes/tts.py`）、`ui/src/speech.ts` 一句一句合成播放，Live2D 用 `model.speak` 對嘴）
+   - [x] 第 7 步：主視窗語音輸入（🎤 一句、🎧 免持；`ui/src/voiceInput.ts` 能量偵測，`POST /stt`（`backend/routes/stt.py`）和桌寵共用 whisper；朗讀中插話要開 `voice_barge_in`）
+   - [x] 第 8 步：文件與驗收（2026-12-18）：README、STATUS、CHANGELOG 更新；Electron 實機驗收全部通過（Live2D 小框、對嘴、表情、朗讀、🎤／🎧、彈出桌寵），實機時修好「視窗失焦後角色不出聲」
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。
@@ -61,7 +69,7 @@
 - `main.js` 啟動時開主視窗，載入 `ui/` 的 React app：`npm run dev` 時連 Vite dev server（`--dev-url`），否則載入 `ui/dist`（`npm run build:ui`，`start.bat` 會自動建置）。
 - 主視窗開 `contextIsolation` + `sandbox`，只透過 `preload.js` 的 `window.butler` 開關角色視窗。**不要**在主視窗開 `nodeIntegration`。舊的角色視窗、設定視窗仍是 `nodeIntegration`，之後再改。
 - 文字聊天走 `POST /conversations/{id}/messages`（SSE），事件格式定義在 `backend/chat_turn.py`，之後加思考循環時沿用並擴充（`thinking`／`tool_call`／`tool_result`）。語音和角色視窗仍走 `/ws`，兩邊的對話紀錄目前是分開的。
-- `roleplay_enabled`（`runtime_config`，預設關）決定聊天介面用 `get_assistant_system_prompt()` 還是芙寧娜角色卡。**路線圖第 4 步會拿掉這個開關**，改成一律使用目前的角色卡。
+- 助理一律用目前的角色卡說話（`backend/persona/`，設定 `active_persona`，卡片存在 `data/personas/`）。提示詞由 `backend/services/llm/prompts.py` 組成：固定規則 → 角色卡 → 回答格式，角色卡不能覆蓋固定規則。文字聊天的回答最後附隱藏的 `<voice emotion="…">口頭摘要</voice>`，`backend/persona/voice.py` 在串流時拆掉，存在助理訊息的 `meta.voice`，並送出 `voice` 事件；模型漏掉時退回唸第一句。語音路線（`/ws`）用同一張角色卡，但維持「`[情緒]` 一行口語」的格式、不開工具。
 - 測試會把對話資料庫和 `data/settings.json` 換成暫存檔（`tests/conftest.py`），新測試不要繞過。
 
 ---
@@ -81,7 +89,7 @@
 
 - 前端為 Electron 視窗（`main.js` + `index.html`），透過 HTTP 呼叫後端 `/chat`。
 - Live2D 角色為芙寧娜，模型在 `model/Furina/`（VTS 版、檔名已 ASCII 正規化，`model3.json` 接了 happy/sad/surprised 三個表情）。
-- 渲染 runtime 是 **PixiJS v8 + `untitled-pixi-live2d-engine`（`live2d-engine.min.js`，底層為官方 Cubism 5 SDK）**。**不可換回 guansss 的 `pixi-live2d-display`**：芙寧娜模型有網格用到 20+ 個裁切遮罩，超過該庫寫死的 16 上限會渲染崩潰（`not supported mask count`）；此引擎會自動啟用 high-precision mask 才能顯示。
+- 渲染 runtime 是 **PixiJS v8 + `untitled-pixi-live2d-engine`（`vendor/live2d/live2d-engine.min.js`，底層為官方 Cubism 5 SDK；主視窗和桌寵共用 `vendor/live2d/`，說明見該資料夾的 README）**。**不可換回 guansss 的 `pixi-live2d-display`**：芙寧娜模型有網格用到 20+ 個裁切遮罩，超過該庫寫死的 16 上限會渲染崩潰（`not supported mask count`）；此引擎會自動啟用 high-precision mask 才能顯示。
 - 對嘴用引擎的 `model.speak(blobURL)`（需 `pixi-sound.min.js`），會在正確時機驅動 `ParamMouthOpenY`；不要用自寫的每幀 `setParameterValueById`，會被 update 蓋掉。
 - 鏡頭與凝視是可即時調的參數：Console 可呼叫 `frameModel({zoom,x,y})` 與 `lookAt(nx,ny)`（凝視走 `focusController` 正規化座標，與視窗大小無關）。預設鏡頭為上半身特寫、凝視 (0,0) 正前方。
 

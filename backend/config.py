@@ -92,5 +92,8 @@ CHROMA_DB_PATH      = Path(os.getenv("CHROMA_DB_PATH", str(PROJECT_DIR / "data" 
 # Layered memory (phase 3): entities, relations, facts, episodes.
 MEMORY_DB_PATH      = Path(os.getenv("MEMORY_DB_PATH", str(PROJECT_DIR / "data" / "memory.db")))
 
+# --- Persona cards (phase 4): one JSON file per card ---
+PERSONAS_DIR = Path(os.getenv("PERSONAS_DIR", str(PROJECT_DIR / "data" / "personas")))
+
 # --- Chat conversations (SQLite) ---
 CONVERSATIONS_DB_PATH = Path(os.getenv("CONVERSATIONS_DB_PATH", str(PROJECT_DIR / "data" / "conversations.db")))

@@ -42,7 +42,7 @@ my-ai-butler 能讀寫你的檔案、上網，之後還會連接信箱和行事�
   - 回傳私人資料的內建 server，不要加進 `PUBLIC_DATA_SERVERS`。
 - **新的提示詞內容**：代理模式不要自動把私人資料（使用者檔案等）放進提示詞，改做成工具讓助理按需取用。真的必須放進提示詞時（例如記憶），要讓 `AgentTurn` 的 `private_context` 為真；內容含外部來源時，`untrusted_context` 也要為真。
 - **記憶管理 API**（`/memory`）和其他路由一樣受通行碼保護，不要加例外；使用者在介面上的修改也要經過 `MemoryStore`，不能改掉一筆記憶的來源。
-- **角色卡**（`/personas`，`backend/persona/`）：一樣受通行碼保護。角色卡只放「是誰、怎麼說話」，安全規則在卡片之外由程式加上，卡片不能覆蓋；卡片 id 只能是小寫英數字（防路徑穿越），外觀檔案不能存請求帶來的路徑。上傳的圖片用檔頭判斷格式（只收 PNG／GIF／JPG／WebP，不收 SVG），最大 10 MB，檔名由伺服器決定；前端用帶通行碼的 fetch 取回後轉成 `blob:` 顯示，CSP 只為此多開 `img-src blob:`。之後分享別人的角色卡時，卡片內容要當外來內容處理。
+- **角色卡**（`/personas`，`backend/persona/`）：一樣受通行碼保護。角色卡只放「是誰、怎麼說話」，安全規則在卡片之外由程式加上，卡片不能覆蓋；卡片 id 只能是小寫英數字（防路徑穿越），外觀檔案不能存請求帶來的路徑。上傳的圖片用檔頭判斷格式（只收 PNG／GIF／JPG／WebP，不收 SVG），最大 10 MB，檔名由伺服器決定；前端用帶通行碼的 fetch 取回後轉成 `blob:` 顯示，CSP 只為此多開 `img-src blob:`。Live2D 模型用 zip 上傳（`backend/persona/live2d.py`）：zip 是不可信的輸入，每個路徑逐段檢查、只留模型檔案類型、解壓時實際計算大小、模型設定只能指到資料夾內的檔案；讀取路由 `GET /personas/{id}/live2d/{path}` 只回傳該角色模型資料夾內的允許類型，解析後再確認沒有跑出資料夾。前端同樣帶通行碼抓回轉成 `blob:`，CSP 只多開 `connect-src blob:`；PixiJS 用官方的 unsafe-eval 附加檔，**不要**為了 PixiJS 在 CSP 加 `'unsafe-eval'`。之後分享別人的角色卡時，卡片內容要當外來內容處理。
 - **寫入記憶**：一律經過 `MemoryStore`，不要直接寫 `memory.db`，否則來源規則和機密檢查會被繞過。來源要照實標：工具結果、網頁、信件、檔案的內容都是 `external`。自動整理的規則在 `backend/memory/consolidate.py`，不要把工具結果原文交給整理模型；呼叫 `LayeredMemory.consolidate` 時，`Turn.untrusted` 要包含「這一輪讀過外部內容」和「提示詞裡有外部來源的記憶」兩種情況。
 - **「使用者給的網址」例外**：只適用於唯一會送出去的內容就是網址的工具（`URL_TOOLS`）。新增其他工具前，確認它沒有其他參數會被送到外部。
 - **新的 log 輸出**：不要印出完整的 API key 或通行碼；新增其他格式的密鑰時，在 `backend/logfile.py` 的遮罩規則補上。

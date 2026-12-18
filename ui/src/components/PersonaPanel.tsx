@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getPersona, personaImageUrl, type ImageSlot, type Persona } from '../api';
+import Live2DView from './Live2DView';
 
 /** How long an emotion picture stays before going back to the 「平常」 one. */
 const EMOTION_MS = 15_000;
@@ -56,13 +57,15 @@ export default function PersonaPanel({ personaId, mood, petOpen, onCollapse, onA
 
   const emotion = mood && now - mood.at < EMOTION_MS ? (mood.emotion as ImageSlot) : null;
   const src = (emotion && urls[emotion]) || urls.default;
+  const model = card.appearance.kind === 'live2d' ? card.appearance.live2d : undefined;
 
   return (
     <aside className="persona-panel" aria-label={`角色：${card.name}`}>
-      <div className="persona-panel-box">
+      <div className={`persona-panel-box${model ? ' live2d' : ''}`}>
         {card.appearance.kind === 'image' && src && <img src={src} alt={card.name} />}
         {card.appearance.kind === 'image' && !src && <span className="note">到設定 → 角色上傳圖片</span>}
-        {card.appearance.kind === 'live2d' && <span className="note">Live2D 小框之後支援，可以先彈出到桌面</span>}
+        {model && <Live2DView personaId={card.id} settingsName={model} emotion={emotion} />}
+        {card.appearance.kind === 'live2d' && !model && <span className="note">到設定 → 角色上傳 Live2D 模型</span>}
       </div>
       <div className="persona-panel-bar">
         <span className="persona-panel-name" title={card.name}>{card.name}</span>

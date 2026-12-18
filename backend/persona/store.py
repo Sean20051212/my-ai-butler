@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend import runtime_config
+from backend.persona import live2d
 from backend.persona.defaults import DEFAULT_ID, DEFAULT_PERSONA
 from backend.persona.voice import EMOTIONS
 
@@ -44,6 +45,7 @@ IMAGE_TYPES = {                       # extension → (media type, file signatur
 _IMAGE_FILE_RE = re.compile(r"^(%s)\.(%s)$" % ("|".join(IMAGE_SLOTS), "|".join(IMAGE_TYPES)))
 
 _ID_RE = re.compile(r"^[a-z0-9]{1,32}$")
+LIVE2D_FOLDER = "live2d"               # data/personas/<id>/live2d/ holds an unpacked model
 
 
 class PersonaNotFound(LookupError):
@@ -83,8 +85,9 @@ def _examples(value) -> list[dict]:
 def _appearance(value) -> dict:
     if not isinstance(value, dict) or value.get("kind") not in APPEARANCE_KINDS:
         raise ValueError(f"外觀只能是 {'、'.join(APPEARANCE_KINDS)}")
-    # Only the kind comes from a request. Picture file names are added by
-    # PersonaStore itself (set_image), so no path from outside is ever stored.
+    # Only the kind comes from a request. Picture and model file names are added
+    # by PersonaStore itself (set_image, set_live2d), so no path from outside is
+    # ever stored.
     return {"kind": value["kind"]}
 
 
@@ -95,6 +98,23 @@ def _stored_images(value) -> dict:
     return {slot: name for slot, name in value.items()
             if slot in IMAGE_SLOTS and isinstance(name, str)
             and (m := _IMAGE_FILE_RE.match(name)) and m.group(1) == slot}
+
+
+def _stored_assets(appearance) -> dict:
+    """Pictures and the Live2D model named in a card file, only if we could have made those names."""
+    if not isinstance(appearance, dict):
+        return {}
+    out = {}
+    images = _stored_images(appearance.get("images"))
+    if images:
+        out["images"] = images
+    if live2d.is_settings_name(appearance.get("live2d")):
+        out["live2d"] = appearance["live2d"]
+    return out
+
+
+def _assets(card: dict) -> dict:
+    return {k: card["appearance"][k] for k in ("images", "live2d") if k in card["appearance"]}
 
 
 def image_type(data: bytes) -> str:
@@ -149,9 +169,7 @@ class PersonaStore:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             card = clean({k: data[k] for k in EDITABLE if k in data})
-            images = _stored_images((data.get("appearance") or {}).get("images"))
-            if images:
-                card["appearance"]["images"] = images
+            card["appearance"].update(_stored_assets(data.get("appearance")))
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as exc:
@@ -229,10 +247,10 @@ class PersonaStore:
             if card is None:
                 raise PersonaNotFound(persona_id)
             saved = {k: card[k] for k in EDITABLE}
-            images = card["appearance"].get("images")
+            assets = _assets(card)
             saved.update(changes)
-            if images:                       # pictures stay when the kind is edited
-                saved["appearance"] = {**saved["appearance"], "images": images}
+            # Pictures and the model stay when the kind is edited.
+            saved["appearance"] = {**saved["appearance"], **assets}
             self._write({"id": persona_id, **saved,
                          "created_at": card["created_at"] or _now(), "updated_at": _now()})
         return self.get(persona_id)
@@ -287,7 +305,7 @@ class PersonaStore:
             if old and old != name:
                 (folder / old).unlink(missing_ok=True)
             images[slot] = name
-            self._save_appearance(card, {"kind": "image", "images": images})
+            self._save_appearance(card, {**card["appearance"], "kind": "image", "images": images})
         return self.get(persona_id)
 
     def delete_image(self, persona_id: str, slot: str) -> dict:
@@ -300,9 +318,9 @@ class PersonaStore:
             if name is None:
                 raise PersonaNotFound(f"{persona_id}/{slot}")
             (self._image_dir(persona_id) / name).unlink(missing_ok=True)
-            appearance = {"kind": card["appearance"]["kind"]}
-            if images:
-                appearance["images"] = images
+            appearance = {**card["appearance"], "images": images}
+            if not images:
+                del appearance["images"]
             self._save_appearance(card, appearance)
         return self.get(persona_id)
 
@@ -339,6 +357,70 @@ class PersonaStore:
             src = self._image_dir(persona_id) / name
             if src.is_file():
                 copy = self.set_image(copy["id"], slot, src.read_bytes())
-        if images:                                   # set_image switched the kind to image
+        model = card["appearance"].get("live2d")
+        src_model = self._image_dir(persona_id) / LIVE2D_FOLDER
+        if model and src_model.is_dir():
+            with self._lock:
+                folder = self._image_dir(copy["id"])
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(src_model, folder / LIVE2D_FOLDER)
+                fresh = self.get(copy["id"])
+                self._save_appearance(fresh, {**fresh["appearance"], "live2d": model})
+        if images or model:                          # set_image switched the kind to image
             copy = self.update(copy["id"], {"appearance": {"kind": card["appearance"]["kind"]}})
         return copy
+
+    # ── Live2D model ───────────────────────────────────────────────────
+    def set_live2d(self, persona_id: str, zip_path: Path) -> dict:
+        """Unpack a model zip for the card (replacing any earlier model); the card turns into a Live2D card."""
+        if self.get(persona_id) is None:
+            raise PersonaNotFound(persona_id)
+        folder = self._image_dir(persona_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        staging = folder / f"{LIVE2D_FOLDER}.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            # Unpacking can take a while; the card itself is only locked for the swap.
+            name = live2d.extract_model(Path(zip_path), staging)
+            with self._lock:
+                card = self.get(persona_id)
+                if card is None:
+                    raise PersonaNotFound(persona_id)
+                live2d.replace_folder(staging, folder / LIVE2D_FOLDER)
+                self._save_appearance(card, {**card["appearance"], "kind": "live2d", "live2d": name})
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        return self.get(persona_id)
+
+    def delete_live2d(self, persona_id: str) -> dict:
+        with self._lock:
+            card = self.get(persona_id)
+            if card is None or "live2d" not in card["appearance"]:
+                raise PersonaNotFound(f"{persona_id}/live2d")
+            shutil.rmtree(self._image_dir(persona_id) / LIVE2D_FOLDER, ignore_errors=True)
+            appearance = dict(card["appearance"])
+            del appearance["live2d"]
+            self._save_appearance(card, appearance)
+        return self.get(persona_id)
+
+    def live2d_file(self, persona_id: str, relpath: str) -> tuple[Path, str] | None:
+        """(path, media type) of one file of the card's model, or None.
+
+        Only files inside the card's model folder with an allowed type; the
+        path from the request is checked part by part and again after
+        resolving (links can't lead outside)."""
+        card = self.get(persona_id)
+        if card is None or "live2d" not in card["appearance"]:
+            return None
+        parts = live2d.safe_parts(relpath)
+        media = live2d.media_type(relpath)
+        if parts is None or media is None:
+            return None
+        base = (self._image_dir(persona_id) / LIVE2D_FOLDER).resolve()
+        try:
+            path = base.joinpath(*parts).resolve(strict=True)
+        except OSError:
+            return None
+        if not path.is_relative_to(base) or not path.is_file():
+            return None
+        return path, media

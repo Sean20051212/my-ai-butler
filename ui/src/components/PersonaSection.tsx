@@ -6,12 +6,14 @@ import {
   createPersona,
   deletePersona,
   deletePersonaImage,
+  deletePersonaLive2d,
   duplicatePersona,
   listPersonas,
   personaImageUrl,
   resetDefaultPersona,
   updatePersona,
   uploadPersonaImage,
+  uploadPersonaLive2d,
   type AppearanceKind,
   type ImageSlot,
   type Persona,
@@ -82,6 +84,49 @@ function ImageSlotEditor({ persona, slot, onChange, onError }: {
         {file && <button className="link-btn" onClick={remove}>移除</button>}
       </div>
       <input ref={input} type="file" hidden accept="image/png,image/gif,image/jpeg,image/webp"
+        onChange={(e) => upload(e.target.files?.[0])} />
+    </div>
+  );
+}
+
+/** The card's Live2D model: upload a zip, replace or remove it. */
+function Live2DEditor({ persona, onChange, onError }: {
+  persona: Persona; onChange: (p: Persona) => void; onError: (msg: string) => void;
+}) {
+  const model = persona.appearance.live2d;
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    try {
+      onChange(await uploadPersonaLive2d(persona.id, f));
+    } catch (err) {
+      onError(errText(err));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm('移除這個角色的 Live2D 模型？模型檔案會從本機的角色資料夾刪除。')) return;
+    try { onChange(await deletePersonaLive2d(persona.id)); } catch (err) { onError(errText(err)); }
+  };
+
+  return (
+    <div className="persona-images">
+      <p className="desc">
+        把整個模型資料夾壓成一個 zip 上傳（要有 .model3.json，Cubism 3 以上），最大 300 MB。
+        回答的情緒會換成模型裡同名的表情（例如 happy、sad），沒有的話維持原本的表情。
+        模型只存在這台電腦，請只使用你有權使用的模型。
+      </p>
+      <div className="btn-row">
+        <span className="persona-model-name">{busy ? '上傳、檢查中…（模型比較大時要等一下）' : model ? `目前的模型：${model}` : '還沒有模型'}</span>
+        <button className="btn-secondary" disabled={busy} onClick={() => input.current?.click()}>{model ? '換一個模型' : '上傳模型 zip'}</button>
+        {model && <button className="btn-secondary" disabled={busy} onClick={remove}>移除</button>}
+      </div>
+      <input ref={input} type="file" hidden accept=".zip,application/zip"
         onChange={(e) => upload(e.target.files?.[0])} />
     </div>
   );
@@ -267,7 +312,10 @@ export default function PersonaSection({ onActiveChange }: Props) {
             ) : <p className="note">先按「儲存」建立角色，就能上傳圖片。</p>
           )}
           {editing.fields.appearance.kind === 'live2d' && (
-            <p className="note">Live2D 模型的設定之後加入；目前角色視窗使用本機的模型。</p>
+            editedCard ? (
+              <Live2DEditor persona={editedCard} onChange={replace}
+                onError={(msg) => setNote({ text: msg, ok: false })} />
+            ) : <p className="note">先按「儲存」建立角色，就能上傳模型。</p>
           )}
 
           <div className="btn-row">

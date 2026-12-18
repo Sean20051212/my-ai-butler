@@ -49,7 +49,8 @@
    - [x] 第 2 步：提示詞改成「固定規則 + 目前角色卡」、拿掉 `roleplay_enabled`（角色也能用工具）、隱藏語音區塊 `meta.voice`、語音路線改用角色卡；芙寧娜改成本機角色卡、文字從 repo 拿掉；角色數值（信任度等）拿掉
    - [x] 第 3 步：設定頁角色卡編輯器（`ui/src/components/PersonaSection.tsx`）、外觀圖片上傳（平常＋六種情緒，看檔頭驗證格式）
    - [x] 第 4 步：主視窗右上角角色小框（`ui/src/components/PersonaPanel.tsx`，依回答情緒換圖、可收起、彈出桌寵）
-   - [ ] 第 5 步之後：Live2D 小框、語音合成、語音輸入
+   - [x] 第 5 步：Live2D 小框（角色卡上傳模型 zip，`backend/persona/live2d.py` 解壓檢查、`GET /personas/{id}/live2d/{path}` 提供檔案；`ui/src/components/Live2DView.tsx` 依情緒換表情）
+   - [ ] 第 6 步之後：語音合成、語音輸入
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。
@@ -86,7 +87,7 @@
 
 - 前端為 Electron 視窗（`main.js` + `index.html`），透過 HTTP 呼叫後端 `/chat`。
 - Live2D 角色為芙寧娜，模型在 `model/Furina/`（VTS 版、檔名已 ASCII 正規化，`model3.json` 接了 happy/sad/surprised 三個表情）。
-- 渲染 runtime 是 **PixiJS v8 + `untitled-pixi-live2d-engine`（`live2d-engine.min.js`，底層為官方 Cubism 5 SDK）**。**不可換回 guansss 的 `pixi-live2d-display`**：芙寧娜模型有網格用到 20+ 個裁切遮罩，超過該庫寫死的 16 上限會渲染崩潰（`not supported mask count`）；此引擎會自動啟用 high-precision mask 才能顯示。
+- 渲染 runtime 是 **PixiJS v8 + `untitled-pixi-live2d-engine`（`vendor/live2d/live2d-engine.min.js`，底層為官方 Cubism 5 SDK；主視窗和桌寵共用 `vendor/live2d/`，說明見該資料夾的 README）**。**不可換回 guansss 的 `pixi-live2d-display`**：芙寧娜模型有網格用到 20+ 個裁切遮罩，超過該庫寫死的 16 上限會渲染崩潰（`not supported mask count`）；此引擎會自動啟用 high-precision mask 才能顯示。
 - 對嘴用引擎的 `model.speak(blobURL)`（需 `pixi-sound.min.js`），會在正確時機驅動 `ParamMouthOpenY`；不要用自寫的每幀 `setParameterValueById`，會被 update 蓋掉。
 - 鏡頭與凝視是可即時調的參數：Console 可呼叫 `frameModel({zoom,x,y})` 與 `lookAt(nx,ny)`（凝視走 `focusController` 正規化座標，與視窗大小無關）。預設鏡頭為上半身特寫、凝視 (0,0) 正前方。
 

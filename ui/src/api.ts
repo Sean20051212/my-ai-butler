@@ -350,7 +350,12 @@ export interface Persona {
   personality: string;
   speaking_style: string;
   examples: { user: string; reply: string }[];
-  appearance: { kind: AppearanceKind; images?: Partial<Record<ImageSlot, string>> };
+  appearance: {
+    kind: AppearanceKind;
+    images?: Partial<Record<ImageSlot, string>>;
+    /** The uploaded Live2D model's settings file (xxx.model3.json), if any. */
+    live2d?: string;
+  };
   builtin: boolean;
   /** Built-in card only: the user changed it (「還原預設」 brings it back). */
   modified?: boolean;
@@ -381,4 +386,70 @@ export async function personaImageUrl(id: string, slot: ImageSlot): Promise<stri
   const resp = await authFetch(`${API_BASE}/personas/${id}/images/${slot}`);
   if (!resp.ok) throw new ApiError(`讀取圖片失敗（${resp.status}）`);
   return URL.createObjectURL(await resp.blob());
+}
+
+export const uploadPersonaLive2d = (id: string, file: File) =>
+  request<Persona>(`/personas/${id}/live2d`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+export const deletePersonaLive2d = (id: string) =>
+  request<Persona>(`/personas/${id}/live2d`, { method: 'DELETE' });
+
+/** A Live2D model ready for the engine: its settings JSON with every file it
+ *  points at swapped for an object URL (the backend needs the token, so the
+ *  engine can't load the files by itself). Revoke `urls` when done. */
+export interface LoadedModel {
+  settings: Record<string, any>;
+  urls: string[];
+  /** The texture object URLs (PixiJS needs to be told they are images). */
+  textures: string[];
+  expressions: string[];
+}
+
+export async function fetchLive2dModel(id: string, settingsName: string): Promise<LoadedModel> {
+  const base = `${API_BASE}/personas/${id}/live2d/`;
+  const get = async (rel: string) => {
+    let resp: Response;
+    try {
+      resp = await authFetch(base + rel.split('/').map(encodeURIComponent).join('/'));
+    } catch {
+      throw new ApiError(OFFLINE);
+    }
+    if (!resp.ok) throw new ApiError(`讀取模型檔案失敗（${resp.status}）：${rel}`);
+    return resp;
+  };
+  const settings = await (await get(settingsName)).json();
+  const refs = settings?.FileReferences;
+  if (!refs || typeof refs.Moc !== 'string' || !Array.isArray(refs.Textures)) {
+    throw new ApiError('模型設定檔格式不對');
+  }
+  const urls: string[] = [];
+  const blob = async (rel: string) => {
+    const url = URL.createObjectURL(await (await get(rel)).blob());
+    urls.push(url);
+    return url;
+  };
+  const optional = async (rel: unknown) => (typeof rel === 'string' ? blob(rel) : undefined);
+  try {
+    const motions = refs.Motions && typeof refs.Motions === 'object' ? refs.Motions : {};
+    const [moc, textures, physics, pose, displayInfo, userData] = await Promise.all([
+      blob(refs.Moc),
+      Promise.all(refs.Textures.map((t: string) => blob(t))),
+      optional(refs.Physics), optional(refs.Pose), optional(refs.DisplayInfo), optional(refs.UserData),
+      Promise.all((refs.Expressions ?? []).map(async (e: any) => { e.File = await blob(e.File); })),
+      Promise.all(Object.values(motions).flatMap((group: any) => (Array.isArray(group) ? group : []).map(
+        async (m: any) => { m.File = await blob(m.File); delete m.Sound; }))),
+    ]);
+    Object.assign(refs, { Moc: moc, Textures: textures });
+    for (const [key, url] of Object.entries({ Physics: physics, Pose: pose, DisplayInfo: displayInfo, UserData: userData })) {
+      if (url) refs[key] = url;
+    }
+  } catch (err) {
+    urls.forEach((u) => URL.revokeObjectURL(u));
+    throw err;
+  }
+  // Every file is an absolute object URL now; this only names the model.
+  settings.url = `persona/${settingsName}`;
+  const expressions = (refs.Expressions ?? []).map((e: any) => String(e.Name ?? ''));
+  return { settings, urls, textures: refs.Textures, expressions };
 }

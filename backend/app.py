@@ -15,6 +15,7 @@ from backend.routes.memory import router as memory_router
 from backend.routes.personas import router as personas_router
 from backend.routes.settings import router as settings_router
 from backend.routes.tools import router as tools_router
+from backend.routes.stt import router as stt_router
 from backend.routes.tts import router as tts_router
 from backend.routes.ws import router as ws_router
 from backend.memory.service import LayeredMemory
@@ -74,3 +75,4 @@ app.include_router(google_router)
 app.include_router(memory_router)
 app.include_router(personas_router)
 app.include_router(tts_router)
+app.include_router(stt_router)

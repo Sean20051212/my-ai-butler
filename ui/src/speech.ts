@@ -16,6 +16,12 @@ let run = 0;                                    // bumps on every stop: stale wo
 let controller: AbortController | null = null;
 let stopCurrent: (() => void) | null = null;
 let audioCtx: AudioContext | null = null;
+let sounding = false;                           // a sentence is playing right now
+
+/** Whether a reply is audible right now (voice input stays deaf to it). */
+export function isSpeaking(): boolean {
+  return sounding;
+}
 
 export function setSpeaker(next: Speaker | null) {
   speaker = next;
@@ -62,6 +68,7 @@ async function durationMs(blob: Blob): Promise<number | null> {
 /** Play one sound; resolves when it has finished (or was stopped). */
 async function play(blob: Blob, myRun: number): Promise<void> {
   const url = URL.createObjectURL(blob);
+  sounding = true;
   try {
     if (speaker) {
       // The engine's own "finished" callback fires too early at times, so the
@@ -90,6 +97,7 @@ async function play(blob: Blob, myRun: number): Promise<void> {
       });
     }
   } finally {
+    sounding = false;
     stopCurrent = null;
     URL.revokeObjectURL(url);
   }

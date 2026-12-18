@@ -38,6 +38,8 @@ export interface Settings {
   proactive_enabled: boolean;
   /** Read each reply's spoken summary aloud in the main window (POST /tts). */
   tts_enabled: boolean;
+  /** Hands-free voice input may talk over a reply being read (for headphones). */
+  voice_barge_in: boolean;
   allowed_folders: string[];
   /** Id of the persona card in use (switch with activatePersona). */
   active_persona: string;
@@ -474,4 +476,12 @@ export async function synthesizeSpeech(text: string, signal?: AbortSignal): Prom
   if (resp.status === 204) return null;
   if (!resp.ok) throw new ApiError(await describe(resp));
   return resp.blob();
+}
+
+/** Text of one recorded utterance (WAV); "" when nothing was said. */
+export async function transcribeSpeech(wav: Blob): Promise<string> {
+  const body = await request<{ text: string }>('/stt', {
+    method: 'POST', body: wav, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  return body.text;
 }

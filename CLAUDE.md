@@ -51,7 +51,8 @@
    - [x] 第 4 步：主視窗右上角角色小框（`ui/src/components/PersonaPanel.tsx`，依回答情緒換圖、可收起、彈出桌寵）
    - [x] 第 5 步：Live2D 小框（角色卡上傳模型 zip，`backend/persona/live2d.py` 解壓檢查、`GET /personas/{id}/live2d/{path}` 提供檔案；`ui/src/components/Live2DView.tsx` 依情緒換表情）
    - [x] 第 6 步：主視窗語音合成（設定 `tts_enabled`、`POST /tts`（`backend/routes/tts.py`）、`ui/src/speech.ts` 一句一句合成播放，Live2D 用 `model.speak` 對嘴）
-   - [ ] 第 7 步之後：語音輸入
+   - [x] 第 7 步：主視窗語音輸入（🎤 一句、🎧 免持；`ui/src/voiceInput.ts` 能量偵測，`POST /stt`（`backend/routes/stt.py`）和桌寵共用 whisper；朗讀中插話要開 `voice_barge_in`）
+   - [ ] 第 8 步：文件與驗收（含 Electron 實機）
    - 主視窗右上角角色小框（GIF、Live2D，可收起），桌寵視窗保留並可彈出。
    - 語音合成開關與口頭摘要（短回答整句唸、長回答唸摘要）。
    - 語音輸入搬進主視窗（免持、插話）。

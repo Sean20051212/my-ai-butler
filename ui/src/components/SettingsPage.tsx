@@ -242,6 +242,12 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
           </div>
           <p className="desc">目前用本機的語音服務（start.bat 會一起啟動）。Live2D 角色會跟著對嘴；送出新訊息會停止朗讀。</p>
           <div className="row">
+            <label htmlFor="barge">免持對話時，可以在朗讀中直接插話（請戴耳機，不然喇叭的聲音會被當成你在說話）</label>
+            <input id="barge" type="checkbox" className="switch" checked={settings.voice_barge_in}
+              onChange={(e) => run(() => updateSettings({ voice_barge_in: e.target.checked }), '已更新')} />
+          </div>
+          <p className="desc">語音輸入在聊天輸入框旁邊：🎤 講一句就送出，🎧 免持對話會一直聽。辨識在這台電腦上進行（faster-whisper），錄音不會存檔。</p>
+          <div className="row">
             <label htmlFor="proactive">角色視窗裡會主動找你聊天</label>
             <input id="proactive" type="checkbox" className="switch" checked={settings.proactive_enabled}
               onChange={(e) => run(() => updateSettings({ proactive_enabled: e.target.checked }), '已更新')} />

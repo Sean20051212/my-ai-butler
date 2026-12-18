@@ -27,6 +27,7 @@ class SettingsPatch(BaseModel):
     proactive_enabled: bool | None = None  # she may start a topic when idle
     allowed_folders: list[str] | None = None  # folders the file tools may access
     tts_enabled: bool | None = None        # main window reads replies aloud (POST /tts)
+    voice_barge_in: bool | None = None     # hands-free voice input may talk over a reply
 
 
 class CloudProviderIn(BaseModel):

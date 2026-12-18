@@ -4,6 +4,7 @@ import {
   answerConfirmation,
   createConversation,
   getMessages,
+  transcribeSpeech,
   sendMessage,
   type ChatEvent,
   type Conversation,
@@ -12,7 +13,8 @@ import {
 } from '../api';
 import AssistantBlock, { type Part } from './AssistantBlock';
 import Composer from './Composer';
-import { stopSpeech } from '../speech';
+import { isSpeaking, stopSpeech } from '../speech';
+import { Mic, micSupported, type MicState } from '../voiceInput';
 
 interface Props {
   conversationId: string | null;
@@ -23,6 +25,8 @@ interface Props {
   onOpenMemory?: () => void;
   /** A reply's hidden voice block arrived (emotion for the character box). */
   onVoice?: (voice: { emotion: string; text: string }) => void;
+  /** Hands-free voice input may talk over a reply being read (setting voice_barge_in). */
+  voiceBargeIn?: boolean;
 }
 
 type Block =
@@ -119,7 +123,7 @@ function applyEvent(parts: Part[], event: ChatEvent): Part[] {
 const MEMORY_POLL_MS = 1500;
 const MEMORY_POLL_MAX = 40;
 
-export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory, onVoice }: Props) {
+export default function ChatView({ conversationId, onCreated, onActivity, onOpenMemory, onVoice, voiceBargeIn = false }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -246,6 +250,65 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
 
   const stop = () => abortRef.current?.abort();
 
+  // ── voice input (ui/src/voiceInput.ts → POST /stt → an ordinary message) ──
+  const [micState, setMicState] = useState<MicState>('off');
+  const [micMode, setMicMode] = useState<'once' | 'handsFree' | null>(null);
+  const [transcribing, setTranscribing] = useState(0);
+  const [micNote, setMicNote] = useState('');
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const sendRef = useRef(send);
+  sendRef.current = send;
+
+  const onUtterance = useCallback(async (wav: Blob) => {
+    setTranscribing((n) => n + 1);
+    try {
+      const text = (await transcribeSpeech(wav)).trim();
+      if (!text) { setMicNote('沒聽清楚，再說一次'); return; }
+      // Talking while a reply is still being written: stop it first (like 停止).
+      if (busyRef.current) {
+        abortRef.current?.abort();
+        const until = Date.now() + 5000;
+        while (busyRef.current && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      }
+      sendRef.current(text);
+    } catch (err) {
+      setMicNote(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setTranscribing((n) => n - 1);
+    }
+  }, []);
+
+  const micRef = useRef<Mic | null>(null);
+  if (!micRef.current) {
+    micRef.current = new Mic({
+      onState: (s) => { setMicState(s); if (s === 'off') setMicMode(null); },
+      onSpeechStart: () => stopSpeech(),           // the user talks: stop reading the reply
+      onUtterance: (wav) => { void onUtterance(wav); },
+      onNotice: setMicNote,
+    });
+  }
+  useEffect(() => { micRef.current?.setOptions({ bargeIn: voiceBargeIn }); }, [voiceBargeIn]);
+  useEffect(() => () => micRef.current?.stop(), []);
+  useEffect(() => {
+    if (!micNote) return;
+    const t = window.setTimeout(() => setMicNote(''), 6000);
+    return () => window.clearTimeout(t);
+  }, [micNote]);
+
+  const toggleMic = (mode: 'once' | 'handsFree') => {
+    const mic = micRef.current!;
+    if (mic.active) {
+      const wasMode = micMode;
+      mic.stop(true);                              // keep what was said so far
+      if (wasMode === mode) return;
+    }
+    stopSpeech();
+    setMicNote('');
+    setMicMode(mode);
+    void mic.start({ handsFree: mode === 'handsFree', bargeIn: voiceBargeIn, isPlaying: isSpeaking });
+  };
+
   const onConfirm = async (callId: string, approve: boolean) => {
     const cid = activeIdRef.current;
     if (!cid) return;
@@ -290,7 +353,11 @@ export default function ChatView({ conversationId, onCreated, onActivity, onOpen
           </div>
         )}
       </div>
-      <Composer busy={busy} onSend={send} onStop={stop} />
+      <Composer busy={busy} onSend={send} onStop={stop}
+        voice={micSupported() ? {
+          state: micState, mode: micMode, transcribing: transcribing > 0, note: micNote,
+          onMic: () => toggleMic('once'), onHandsFree: () => toggleMic('handsFree'),
+        } : undefined} />
     </>
   );
 }

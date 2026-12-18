@@ -522,3 +522,12 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); padding: 10px 12px; font-size: 13px; cursor: pointer;
 }
+.mic-btn {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
+  background: transparent; cursor: pointer; font-size: 16px; line-height: 1; align-self: flex-end;
+}
+.mic-btn:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.mic-btn.on { border-color: var(--accent); background: rgba(45, 125, 230, 0.15); }
+.mic-btn.hearing { animation: mic-pulse 1s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 5px rgba(45, 125, 230, 0.25); } }
+.composer-hint.voice { color: var(--accent); }

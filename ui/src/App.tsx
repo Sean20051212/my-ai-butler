@@ -170,7 +170,7 @@ export default function App() {
         {view === 'chat' ? (
           <ChatView conversationId={activeId} onCreated={onCreated} onActivity={refresh}
             onOpenMemory={() => { setFocus('memory'); setView('settings'); }}
-            onVoice={onVoice} />
+            onVoice={onVoice} voiceBargeIn={settings?.voice_barge_in ?? false} />
         ) : (
           <SettingsPage settings={settings} onChange={setSettings} petOpen={petOpen} focus={focus} />
         )}

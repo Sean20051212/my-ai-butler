@@ -1,5 +1,5 @@
 # Core runtime + tests. This is what CI installs.
-# Optional perception/memory features live in requirements-optional.txt
+# Optional voice input / screen perception live in requirements-optional.txt
 # (the app degrades gracefully without them).
 
 # Web framework
@@ -15,6 +15,10 @@ ollama
 
 # Agent tools (Model Context Protocol, official SDK)
 mcp>=2.3,<3
+
+# Long-term memory: vector index (backend/memory/index.py). Memory is on by
+# default since phase 3, and its tests need it.
+chromadb
 
 # HTTP (memory embedding calls)
 requests

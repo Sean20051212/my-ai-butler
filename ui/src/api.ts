@@ -335,13 +335,22 @@ export async function exportMemory(): Promise<Blob> {
 }
 
 // ── persona cards (backend/routes/personas.py) ──────────────────────
+export type AppearanceKind = 'none' | 'image' | 'live2d';
+export const EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'surprised', 'shy'] as const;
+export type ImageSlot = 'default' | (typeof EMOTIONS)[number];
+
+/** The editable fields of a card. */
+export type PersonaFields = Pick<Persona, 'name' | 'personality' | 'speaking_style' | 'examples'> & {
+  appearance: { kind: AppearanceKind };
+};
+
 export interface Persona {
   id: string;
   name: string;
   personality: string;
   speaking_style: string;
   examples: { user: string; reply: string }[];
-  appearance: { kind: 'none' | 'image' | 'live2d' };
+  appearance: { kind: AppearanceKind; images?: Partial<Record<ImageSlot, string>> };
   builtin: boolean;
   /** Built-in card only: the user changed it (「還原預設」 brings it back). */
   modified?: boolean;
@@ -351,3 +360,24 @@ export interface Persona {
 
 export const listPersonas = () => request<{ personas: Persona[]; active_id: string }>('/personas');
 export const activatePersona = (id: string) => request<Persona>(`/personas/${id}/activate`, { method: 'POST' });
+export const createPersona = (fields: PersonaFields) =>
+  request<Persona>('/personas', { method: 'POST', body: JSON.stringify(fields) });
+export const updatePersona = (id: string, fields: Partial<PersonaFields>) =>
+  request<Persona>(`/personas/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+export const deletePersona = (id: string) => request<void>(`/personas/${id}`, { method: 'DELETE' });
+export const duplicatePersona = (id: string) => request<Persona>(`/personas/${id}/duplicate`, { method: 'POST' });
+export const resetDefaultPersona = () => request<Persona>('/personas/default/reset', { method: 'POST' });
+export const uploadPersonaImage = (id: string, slot: ImageSlot, file: File) =>
+  request<Persona>(`/personas/${id}/images/${slot}`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+  });
+export const deletePersonaImage = (id: string, slot: ImageSlot) =>
+  request<Persona>(`/personas/${id}/images/${slot}`, { method: 'DELETE' });
+
+/** A persona picture as an object URL (the backend needs the token, so <img src> can't load it directly).
+ *  The caller revokes it with URL.revokeObjectURL when done. */
+export async function personaImageUrl(id: string, slot: ImageSlot): Promise<string> {
+  const resp = await authFetch(`${API_BASE}/personas/${id}/images/${slot}`);
+  if (!resp.ok) throw new ApiError(`讀取圖片失敗（${resp.status}）`);
+  return URL.createObjectURL(await resp.blob());
+}

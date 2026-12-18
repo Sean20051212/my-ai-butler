@@ -472,3 +472,24 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   flex: 1; min-width: 200px; font: inherit; color: var(--text); background: var(--bg);
   border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px;
 }
+
+/* ── persona cards (PersonaSection) ─────────────────────────────── */
+.badge.ok { border-color: var(--ok); color: var(--ok); }
+.link-btn.danger { color: var(--danger); }
+.persona-list { margin-bottom: 10px; }
+.persona-editor { border-top: 1px solid var(--border); padding-top: 10px; }
+.persona-editor h4 { margin: 0; font-size: 15px; }
+.persona-editor label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.persona-editor label input, .persona-editor label textarea, .persona-editor label select { color: var(--text); }
+.persona-editor textarea { resize: vertical; font: inherit; }
+.persona-examples { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.persona-example { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.persona-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.persona-slot { display: grid; justify-items: center; gap: 4px; font-size: 12px; }
+.persona-thumb {
+  width: 88px; height: 88px; border: 1px solid var(--border); border-radius: var(--radius);
+  display: grid; place-items: center; overflow: hidden; color: var(--muted); background: var(--panel);
+}
+.persona-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.persona-slot-actions { display: flex; gap: 8px; }
+@media (max-width: 520px) { .persona-example { grid-template-columns: 1fr; } }

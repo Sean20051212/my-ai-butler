@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from backend import runtime_config
 from backend.persona.defaults import DEFAULT_ID, DEFAULT_PERSONA
+from backend.persona.voice import EMOTIONS
 
 NAME_MAX = 30
 TEXT_MAX = 2000
@@ -28,6 +30,18 @@ EXAMPLES_MAX = 20
 CARDS_MAX = 50
 APPEARANCE_KINDS = ("none", "image", "live2d")
 EDITABLE = ("name", "personality", "speaking_style", "examples", "appearance")
+
+# Appearance pictures: one per slot, "default" plus one per emotion. Files are
+# saved under data/personas/<id>/ with names the server makes up itself.
+IMAGE_SLOTS = ("default",) + EMOTIONS
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+IMAGE_TYPES = {                       # extension → (media type, file signature check)
+    "png":  ("image/png",  lambda b: b.startswith(b"\x89PNG\r\n\x1a\n")),
+    "gif":  ("image/gif",  lambda b: b[:6] in (b"GIF87a", b"GIF89a")),
+    "jpg":  ("image/jpeg", lambda b: b.startswith(b"\xff\xd8\xff")),
+    "webp": ("image/webp", lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP"),
+}
+_IMAGE_FILE_RE = re.compile(r"^(%s)\.(%s)$" % ("|".join(IMAGE_SLOTS), "|".join(IMAGE_TYPES)))
 
 _ID_RE = re.compile(r"^[a-z0-9]{1,32}$")
 
@@ -69,9 +83,28 @@ def _examples(value) -> list[dict]:
 def _appearance(value) -> dict:
     if not isinstance(value, dict) or value.get("kind") not in APPEARANCE_KINDS:
         raise ValueError(f"外觀只能是 {'、'.join(APPEARANCE_KINDS)}")
-    # Uploaded files (images, Live2D) are added in a later step; until then a
-    # card keeps only the kind, so no path from the request is ever stored.
+    # Only the kind comes from a request. Picture file names are added by
+    # PersonaStore itself (set_image), so no path from outside is ever stored.
     return {"kind": value["kind"]}
+
+
+def _stored_images(value) -> dict:
+    """Picture names read back from a card file: only names we could have made."""
+    if not isinstance(value, dict):
+        return {}
+    return {slot: name for slot, name in value.items()
+            if slot in IMAGE_SLOTS and isinstance(name, str)
+            and (m := _IMAGE_FILE_RE.match(name)) and m.group(1) == slot}
+
+
+def image_type(data: bytes) -> str:
+    """The picture's extension, from its content (not its name); ValueError if not allowed."""
+    if len(data) > IMAGE_MAX_BYTES:
+        raise ValueError(f"圖片最大 {IMAGE_MAX_BYTES // (1024 * 1024)} MB")
+    for ext, (_, check) in IMAGE_TYPES.items():
+        if check(data):
+            return ext
+    raise ValueError("只能上傳 PNG、GIF、JPG 或 WebP 圖片")
 
 
 def clean(data: dict, *, partial: bool = False) -> dict:
@@ -116,6 +149,9 @@ class PersonaStore:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             card = clean({k: data[k] for k in EDITABLE if k in data})
+            images = _stored_images((data.get("appearance") or {}).get("images"))
+            if images:
+                card["appearance"]["images"] = images
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as exc:
@@ -193,7 +229,10 @@ class PersonaStore:
             if card is None:
                 raise PersonaNotFound(persona_id)
             saved = {k: card[k] for k in EDITABLE}
+            images = card["appearance"].get("images")
             saved.update(changes)
+            if images:                       # pictures stay when the kind is edited
+                saved["appearance"] = {**saved["appearance"], "images": images}
             self._write({"id": persona_id, **saved,
                          "created_at": card["created_at"] or _now(), "updated_at": _now()})
         return self.get(persona_id)
@@ -206,12 +245,14 @@ class PersonaStore:
             if not path.exists():
                 raise PersonaNotFound(persona_id)
             path.unlink()
+            shutil.rmtree(self._image_dir(persona_id), ignore_errors=True)
             if runtime_config.get("active_persona") == persona_id:
                 runtime_config.update({"active_persona": DEFAULT_ID})
 
     def reset_default(self) -> dict:
         with self._lock:
             self._path(DEFAULT_ID).unlink(missing_ok=True)
+            shutil.rmtree(self._image_dir(DEFAULT_ID), ignore_errors=True)
         return self.get(DEFAULT_ID)
 
     def activate(self, persona_id: str) -> dict:
@@ -220,3 +261,84 @@ class PersonaStore:
             raise PersonaNotFound(persona_id)
         runtime_config.update({"active_persona": persona_id})
         return card
+
+    # ── appearance pictures ────────────────────────────────────────────
+    def _image_dir(self, persona_id: str) -> Path:
+        self._path(persona_id)                       # validates the id
+        return self.dir / persona_id
+
+    def set_image(self, persona_id: str, slot: str, data: bytes) -> dict:
+        """Save a picture for *slot* ("default" or an emotion); the card turns into an image card."""
+        if slot not in IMAGE_SLOTS:
+            raise ValueError(f"圖片位置只能是 {'、'.join(IMAGE_SLOTS)}")
+        ext = image_type(data)
+        with self._lock:
+            card = self.get(persona_id)
+            if card is None:
+                raise PersonaNotFound(persona_id)
+            folder = self._image_dir(persona_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            images = dict(card["appearance"].get("images") or {})
+            name = f"{slot}.{ext}"
+            tmp = folder / f"{name}.tmp"
+            tmp.write_bytes(data)
+            tmp.replace(folder / name)
+            old = images.get(slot)
+            if old and old != name:
+                (folder / old).unlink(missing_ok=True)
+            images[slot] = name
+            self._save_appearance(card, {"kind": "image", "images": images})
+        return self.get(persona_id)
+
+    def delete_image(self, persona_id: str, slot: str) -> dict:
+        with self._lock:
+            card = self.get(persona_id)
+            if card is None:
+                raise PersonaNotFound(persona_id)
+            images = dict(card["appearance"].get("images") or {})
+            name = images.pop(slot, None)
+            if name is None:
+                raise PersonaNotFound(f"{persona_id}/{slot}")
+            (self._image_dir(persona_id) / name).unlink(missing_ok=True)
+            appearance = {"kind": card["appearance"]["kind"]}
+            if images:
+                appearance["images"] = images
+            self._save_appearance(card, appearance)
+        return self.get(persona_id)
+
+    def image_file(self, persona_id: str, slot: str) -> tuple[Path, str] | None:
+        """(path, media type) of a picture, or None."""
+        card = self.get(persona_id)
+        if card is None:
+            return None
+        name = (card["appearance"].get("images") or {}).get(slot)
+        if not name:
+            return None
+        path = self._image_dir(persona_id) / name
+        if not path.is_file():
+            return None
+        return path, IMAGE_TYPES[name.rsplit(".", 1)[1]][0]
+
+    def _save_appearance(self, card: dict, appearance: dict) -> None:
+        saved = {k: card[k] for k in EDITABLE}
+        saved["appearance"] = appearance
+        self._write({"id": card["id"], **saved,
+                     "created_at": card["created_at"] or _now(), "updated_at": _now()})
+
+    def duplicate(self, persona_id: str) -> dict:
+        """A copy named 「…（副本）」, pictures included; not activated."""
+        card = self.get(persona_id)
+        if card is None:
+            raise PersonaNotFound(persona_id)
+        fields = {k: card[k] for k in EDITABLE}
+        fields["name"] = (card["name"] + "（副本）")[:NAME_MAX]
+        fields["appearance"] = {"kind": card["appearance"]["kind"]}
+        copy = self.create(fields)
+        images = card["appearance"].get("images") or {}
+        for slot, name in images.items():
+            src = self._image_dir(persona_id) / name
+            if src.is_file():
+                copy = self.set_image(copy["id"], slot, src.read_bytes())
+        if images:                                   # set_image switched the kind to image
+            copy = self.update(copy["id"], {"appearance": {"kind": card["appearance"]["kind"]}})
+        return copy

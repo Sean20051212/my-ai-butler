@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
 import GoogleSection from './GoogleSection';
 import MemorySection from './MemorySection';
+import PersonaSection from './PersonaSection';
 import {
   ApiError,
-  activatePersona,
   addCloudProvider,
   deleteCloudProvider,
   getTools,
-  listPersonas,
   updateSettings,
-  type Persona,
   type Settings,
   type ToolsStatus,
 } from '../api';
@@ -36,12 +34,10 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
   const [showForm, setShowForm] = useState(false);
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [folderInput, setFolderInput] = useState('');
-  const [personas, setPersonas] = useState<{ personas: Persona[]; active_id: string } | null>(null);
 
   useEffect(() => { setLocalModel(settings?.chat_model ?? ''); }, [settings?.chat_model]);
   const loadTools = () => { getTools().then(setTools).catch(() => setTools(null)); };
   useEffect(loadTools, []);
-  useEffect(() => { listPersonas().then(setPersonas).catch(() => setPersonas(null)); }, []);
   const loaded = !!settings;
   useEffect(() => {
     if (focus === 'memory' && loaded) document.getElementById('memory-section')?.scrollIntoView({ block: 'start' });
@@ -55,17 +51,6 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
     try {
       onChange(await action());
       setNote({ text: okText, ok: true });
-    } catch (err) {
-      setNote({ text: errText(err), ok: false });
-    }
-  };
-
-  const switchPersona = async (id: string) => {
-    try {
-      const card = await activatePersona(id);
-      setPersonas((p) => (p ? { ...p, active_id: card.id } : p));
-      onChange({ ...settings, active_persona: card.id });
-      setNote({ text: `已切換成「${card.name}」，下一句開始生效`, ok: true });
     } catch (err) {
       setNote({ text: errText(err), ok: false });
     }
@@ -240,17 +225,8 @@ export default function SettingsPage({ settings, onChange, petOpen, focus }: Pro
 
         <section className="card">
           <h3>角色</h3>
-          <p className="desc">助理一律用目前的角色說話。角色只決定名字、個性和說話方式，安全規則和確認機制不受角色影響。編輯角色卡的功能下一步加入。</p>
-          <div className="row">
-            <label htmlFor="persona">目前的角色</label>
-            {personas ? (
-              <select id="persona" value={personas.active_id} onChange={(e) => switchPersona(e.target.value)}>
-                {personas.personas.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}{p.builtin ? '（預設）' : ''}</option>
-                ))}
-              </select>
-            ) : <span className="note">讀取不到角色卡</span>}
-          </div>
+          <p className="desc">助理一律用「使用中」的角色說話，可以保存多張角色卡。角色只決定名字、個性、說話方式和外觀；安全規則和確認機制不受角色影響。記憶所有角色共用。</p>
+          <PersonaSection onActiveChange={(id) => onChange({ ...settings, active_persona: id })} />
           <div className="row">
             <span>角色視窗（Live2D、語音）</span>
             {inElectron ? (

@@ -11,7 +11,8 @@ function csp(apiBase: string): Plugin {
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    // blob: only for images the app itself fetched with the token (persona pictures)
+    "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src ${api.origin} ${ws}`,
     "object-src 'none'",

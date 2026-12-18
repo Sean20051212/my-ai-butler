@@ -129,3 +129,82 @@ def test_api_needs_the_token(client, monkeypatch):
     from backend import auth
     monkeypatch.setattr(auth, "enforced", True)
     assert client.get("/personas").status_code == 401
+
+
+# ── appearance pictures ─────────────────────────────────────────────
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+GIF = b"GIF89a" + b"\0" * 32
+
+
+def test_pictures_are_saved_under_server_names(store):
+    card = store.create(CARD)
+    card = store.set_image(card["id"], "default", PNG)
+    assert card["appearance"] == {"kind": "image", "images": {"default": "default.png"}}
+    card = store.set_image(card["id"], "happy", GIF)
+    path, media = store.image_file(card["id"], "happy")
+    assert path == store.dir / card["id"] / "happy.gif" and media == "image/gif"
+    # Replacing with another type removes the old file.
+    store.set_image(card["id"], "default", GIF)
+    assert sorted(p.name for p in (store.dir / card["id"]).iterdir()) == ["default.gif", "happy.gif"]
+
+
+def test_editing_the_card_keeps_its_pictures(store):
+    card = store.set_image(store.create(CARD)["id"], "default", PNG)
+    card = store.update(card["id"], {"name": "改名", "appearance": {"kind": "image"}})
+    assert card["appearance"]["images"] == {"default": "default.png"}
+
+
+@pytest.mark.parametrize("kind", ["svg", "exe", "empty", "too-big"])
+def test_only_real_pictures_are_accepted(store, kind):
+    data = {"svg": b"<svg onload=alert(1)>", "exe": b"MZ\x90\0", "empty": b"",
+            "too-big": PNG + b"\0" * (10 * 1024 * 1024)}[kind]
+    card = store.create(CARD)
+    with pytest.raises(ValueError):
+        store.set_image(card["id"], "default", data)
+
+
+def test_bad_slot_and_forged_file_names(store):
+    card = store.create(CARD)
+    with pytest.raises(ValueError):
+        store.set_image(card["id"], "../x", PNG)
+    # A card file edited by hand can't point a picture outside its folder.
+    path = store.dir / f"{card['id']}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["appearance"] = {"kind": "image", "images": {"default": "../../settings.json", "happy": "sad.png"}}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert store.get(card["id"])["appearance"] == {"kind": "image"}
+    assert store.image_file(card["id"], "default") is None
+
+
+def test_delete_card_and_reset_default_remove_pictures(store):
+    card = store.set_image(store.create(CARD)["id"], "default", PNG)
+    store.delete(card["id"])
+    assert not (store.dir / card["id"]).exists()
+    store.set_image(DEFAULT_ID, "default", PNG)
+    assert store.get(DEFAULT_ID)["modified"]
+    store.reset_default()
+    assert not (store.dir / DEFAULT_ID).exists() and store.get(DEFAULT_ID)["appearance"] == {"kind": "none"}
+
+
+def test_duplicate_copies_fields_and_pictures(store):
+    card = store.set_image(store.create(CARD)["id"], "happy", GIF)
+    store.activate(card["id"])
+    copy = store.duplicate(card["id"])
+    assert copy["id"] != card["id"] and copy["name"] == "小助手（副本）"
+    assert copy["examples"] == card["examples"] and copy["appearance"]["images"] == {"happy": "happy.gif"}
+    assert store.active_id() == card["id"]                         # the copy isn't switched to
+
+
+def test_api_pictures(client):
+    pid = client.post("/personas", json=CARD).json()["id"]
+    r = client.post(f"/personas/{pid}/images/happy", content=GIF)
+    assert r.status_code == 200 and r.json()["appearance"]["images"] == {"happy": "happy.gif"}
+    r = client.get(f"/personas/{pid}/images/happy")
+    assert r.content == GIF and r.headers["content-type"] == "image/gif"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert client.post(f"/personas/{pid}/images/happy", content=b"<html>").status_code == 422
+    assert client.post(f"/personas/{pid}/images/nope", content=GIF).status_code == 422
+    assert client.delete(f"/personas/{pid}/images/happy").json()["appearance"] == {"kind": "image"}
+    assert client.get(f"/personas/{pid}/images/happy").status_code == 404
+    assert client.post(f"/personas/{pid}/duplicate").status_code == 201
